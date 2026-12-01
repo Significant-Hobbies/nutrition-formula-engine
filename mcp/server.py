@@ -7,7 +7,7 @@ import re
 import sys
 from decimal import Decimal, DecimalException, Subnormal, localcontext
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -19,6 +19,7 @@ from nutrition_formula.http_api import validate_accepted_aliases
 from nutrition_formula.ingredient_search import DATA_ROOT, local_material, search_local_ingredients
 from nutrition_formula.tsv import FormulaUploadError
 from nutrition_formula.upload_analysis import analyze_formula_upload
+from nutrition_formula.versioning import fingerprint, report_delta
 
 mcp = MCPServer(
     "Nutrition Formula Ingredients",
@@ -80,6 +81,11 @@ class ReviewedIngredientAlias(TypedDict):
     material_id: str
 
 
+class ReviewedFormula(TypedDict):
+    contents: str
+    accepted_aliases: NotRequired[list[ReviewedIngredientAlias]]
+
+
 @mcp.tool(annotations=READ_ONLY, structured_output=True)
 def formula_analyze_reviewed_tsv(
     contents: str,
@@ -107,6 +113,63 @@ def formula_analyze_reviewed_tsv(
         raise ToolError(str(error)) from error
     except DecimalException as error:
         raise ToolError("A quantity exceeds the supported decimal range.") from error
+
+
+def _comparison_components(previous: dict, current: dict) -> list[dict[str, object]]:
+    before = {row["id"]: row for row in previous["screened_components"]}
+    after = {row["id"]: row for row in current["screened_components"]}
+    comparable = sorted(
+        key for key in before.keys() & after.keys()
+        if before[key]["status"] == after[key]["status"] == "complete"
+        and before[key]["unit"] == after[key]["unit"]
+    )
+    changes = {
+        row["id"]: row["change"]
+        for row in report_delta(
+            {"screened_components": [before[key] for key in comparable]},
+            {"screened_components": [after[key] for key in comparable]},
+        )
+    }
+
+    def point(row):
+        if row is None:
+            return None
+        return {field: row[field] for field in ("value", "unit", "status", "range", "unknown_materials")}
+
+    rows = []
+    for key in sorted(before.keys() | after.keys()):
+        old, new = point(before.get(key)), point(after.get(key))
+        if old != new:
+            rows.append({
+                "id": key,
+                "name": (after.get(key) or before[key])["name"],
+                "before": old,
+                "after": new,
+                "change": changes.get(key, "0") if key in comparable else None,
+            })
+    return rows
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_compare_reviewed_tsv(previous: ReviewedFormula, current: ReviewedFormula) -> dict[str, object]:
+    """Compare two reviewed formula drafts using the app's reported composition.
+
+    Provide each draft's canonical TSV and any confirmed aliases. The
+    result includes changed components and coverage. Numerical deltas require
+    complete values on the same measurement basis and in the same unit.
+    Partial reported values retain their evidence and have no numeric delta.
+    """
+    before = formula_analyze_reviewed_tsv(previous["contents"], accepted_aliases=previous.get("accepted_aliases"))
+    after = formula_analyze_reviewed_tsv(current["contents"], accepted_aliases=current.get("accepted_aliases"))
+    if before["basis_label"] != after["basis_label"]:
+        raise ToolError("Compare formulas on the same measurement basis, such as per 100 g.")
+    return {
+        "basis": after["basis_label"],
+        "previous": {"report_fingerprint": fingerprint(before), "coverage": before["coverage"]},
+        "current": {"report_fingerprint": fingerprint(after), "coverage": after["coverage"]},
+        "calculation": after["calculation"],
+        "components": _comparison_components(before, after),
+    }
 
 
 def _positive_grams(value: str, field: str) -> Decimal:

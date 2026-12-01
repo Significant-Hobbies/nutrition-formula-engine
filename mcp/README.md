@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes four read-only tools backed by the same
+This local stdio server exposes five read-only tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -20,6 +20,12 @@ as the first data row. The tool uses the web application's report engine and
 preserves unresolved identities, assumptions, reported ranges, and source
 provenance. Exact local material IDs can be supplied for caller-confirmed
 aliases in the current report.
+
+Use `formula_compare_reviewed_tsv` to compare two reviewed drafts and their
+confirmed aliases. It returns changed components, coverage and report
+fingerprints. Compare drafts on the same measurement basis. An unresolved
+ingredient can leave a lower bound visible. The numerical change is omitted
+when either side is partial.
 
 Saved formulas, external provider lookups and ingredient writes remain in the
 application.
