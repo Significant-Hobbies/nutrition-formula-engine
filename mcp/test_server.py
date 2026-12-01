@@ -48,6 +48,45 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(invalid.is_error)
                     self.assertIn(message, invalid.content[0].text)
 
+    async def test_reviewed_formula_comparison_keeps_partial_values_and_checks_basis(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        before = "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\nGranulated sugar\t30\tg\nWater\t70\tg\n"
+        after = before.replace("\t30\t", "\t40\t").replace("\t70\t", "\t60\t")
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            async def compare(previous, current):
+                return await client.call_tool("formula_compare_reviewed_tsv", {
+                    "previous": {"contents": previous}, "current": {"contents": current},
+                })
+
+            result = await compare(before, after)
+            self.assertFalse(result.is_error, result.content)
+            self.assertEqual(result.structured_content["basis"], "per 100 g")
+            energy = next(row for row in result.structured_content["components"] if row["id"] == "energy")
+            self.assertEqual(energy["before"]["value"], "116.1")
+            self.assertEqual(energy["after"]["value"], "154.8")
+            self.assertEqual(energy["change"], "38.7")
+            self.assertEqual(energy["before"]["status"], "complete")
+            self.assertNotEqual(
+                result.structured_content["previous"]["report_fingerprint"],
+                result.structured_content["current"]["report_fingerprint"],
+            )
+
+            partial = after.replace("Water\t60\tg", "Water\t50\tg") + "Unidentified fixture grain\t10\tg\n"
+            result = await compare(before, partial)
+            self.assertFalse(result.is_error, result.content)
+            energy = next(row for row in result.structured_content["components"] if row["id"] == "energy")
+            self.assertEqual(energy["after"]["value"], "154.8")
+            self.assertEqual(energy["after"]["range"]["kind"], "lower_bound")
+            self.assertIsNone(energy["change"])
+
+            mixed_basis = await compare(before, after.replace("FINISHED BATCH\t100\tg", "FINISHED BATCH\t100\tmL"))
+            self.assertTrue(mixed_basis.is_error)
+            self.assertIn("same measurement basis", mixed_basis.content[0].text)
+
+            same = await compare(before, before)
+            self.assertFalse(same.is_error)
+            self.assertEqual(same.structured_content["components"], [])
+
     async def test_catalogue_functions_over_stdio(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         with tempfile.TemporaryDirectory() as cwd:
@@ -59,6 +98,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
                     "formula_calculate_food_composition", "formula_analyze_reviewed_tsv",
+                    "formula_compare_reviewed_tsv",
                 })
 
                 found = await client.call_tool("formula_search_ingredients", {
