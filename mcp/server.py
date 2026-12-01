@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from decimal import Decimal
+from decimal import Decimal, DecimalException, Subnormal, localcontext
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -15,7 +15,10 @@ from mcp.types import ToolAnnotations
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nutrition_formula.engine import CalculationError, calculate
+from nutrition_formula.http_api import validate_accepted_aliases
 from nutrition_formula.ingredient_search import DATA_ROOT, local_material, search_local_ingredients
+from nutrition_formula.tsv import FormulaUploadError
+from nutrition_formula.upload_analysis import analyze_formula_upload
 
 mcp = MCPServer(
     "Nutrition Formula Ingredients",
@@ -23,7 +26,8 @@ mcp = MCPServer(
         "Use the checked-in food and chemical reference catalogues. Search matches are "
         "candidates and require confirmation. Reference records preserve their original units, "
         "source and assumptions. Calculate food composition using exact USDA material IDs "
-        "or the checked-in water reference. Unknown nutrient values stay unknown."
+        "or the checked-in water reference. Use the reviewed TSV tool for the web app's "
+        "full composition report and ingredient review. Unknown nutrient values stay unknown."
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -69,6 +73,40 @@ def formula_get_ingredient_reference(
 class FoodIngredient(TypedDict):
     material_id: str
     grams: str
+
+
+class ReviewedIngredientAlias(TypedDict):
+    alias: str
+    material_id: str
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_analyze_reviewed_tsv(
+    contents: str,
+    file_name: str = "reviewed-formula.tsv",
+    accepted_aliases: list[ReviewedIngredientAlias] | None = None,
+) -> dict[str, object]:
+    """Analyze reviewed Item, Quantity, Unit TSV with a FINISHED BATCH first row.
+
+    Returns the web app's full composition report, formula rows and unresolved
+    identities, sources, assumptions, ranges, calculation fingerprint, and Markdown.
+    Caller-confirmed aliases select exact checked-in materials for this report.
+    """
+    if not 1 <= len(file_name) <= 150:
+        raise ToolError("Supply a TSV file name of 1 to 150 characters.")
+    try:
+        aliases = validate_accepted_aliases({"accepted_aliases": accepted_aliases or []})
+        if aliases:
+            catalog = json.loads((DATA_ROOT / "catalog.json").read_text(encoding="utf-8"))
+            if not set(aliases.values()).issubset(catalog["materials"]):
+                raise ToolError("Confirmed aliases must reference exact local material IDs.")
+        with localcontext(Emax=128, Emin=-128) as context:
+            context.traps[Subnormal] = True
+            return analyze_formula_upload(contents, file_name, accepted_aliases=aliases)
+    except FormulaUploadError as error:
+        raise ToolError(str(error)) from error
+    except DecimalException as error:
+        raise ToolError("A quantity exceeds the supported decimal range.") from error
 
 
 def _positive_grams(value: str, field: str) -> Decimal:

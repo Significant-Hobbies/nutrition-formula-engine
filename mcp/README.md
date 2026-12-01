@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes three read-only tools backed by the same
+This local stdio server exposes four read-only tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -13,6 +13,14 @@ the known contribution for each nutrient, with missing values left unknown.
 Pass up to five exact IDs in `explain_nutrients` to see the calculation
 engine's ingredient contributions, quantities, source bases, and units for
 those nutrients.
+
+Use `formula_analyze_reviewed_tsv` for the full formula review and report.
+Supply the reviewed `Item`, `Quantity`, and `Unit` TSV with `FINISHED BATCH`
+as the first data row. The tool uses the web application's report engine and
+preserves unresolved identities, assumptions, reported ranges, and source
+provenance. Exact local material IDs can be supplied for caller-confirmed
+aliases in the current report.
+
 Saved formulas, external provider lookups and ingredient writes remain in the
 application.
 
