@@ -1,24 +1,29 @@
-"""Read-only stdio tools for the checked-in ingredient reference catalogues."""
+"""Local stdio tools for ingredient references and food composition."""
 
 from __future__ import annotations
 
+import json
+import re
 import sys
+from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypedDict
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from nutrition_formula.ingredient_search import local_material, search_local_ingredients
+from nutrition_formula.engine import CalculationError, calculate
+from nutrition_formula.ingredient_search import DATA_ROOT, local_material, search_local_ingredients
 
 mcp = MCPServer(
     "Nutrition Formula Ingredients",
     instructions=(
         "Use the checked-in food and chemical reference catalogues. Search matches are "
         "candidates and require confirmation. Reference records preserve their original units, "
-        "source and assumptions. Unknown nutrient entries are left absent."
+        "source and assumptions. Calculate food composition using exact USDA material IDs "
+        "or the checked-in water reference. Unknown nutrient values stay unknown."
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -58,6 +63,98 @@ def formula_get_ingredient_reference(
         "material_id": material_id,
         "catalog": kind,
         "profile": {field: material[field] for field in PROFILE_FIELDS if field in material},
+    }
+
+
+class FoodIngredient(TypedDict):
+    material_id: str
+    grams: str
+
+
+def _positive_grams(value: str, field: str) -> Decimal:
+    if re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", value) is None:
+        raise ToolError(f"{field} must be a positive decimal string in grams.")
+    decimal_value = Decimal(value)
+    if decimal_value <= 0:
+        raise ToolError(f"{field} must be greater than zero.")
+    return decimal_value
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_calculate_food_composition(
+    ingredients: list[FoodIngredient],
+    final_mass_grams: str | None = None,
+    serving_grams: str | None = None,
+) -> dict[str, object]:
+    """Calculate theoretical food nutrients from exact USDA references and water.
+
+    Supply positive decimal strings in grams. Supply measured final mass to
+    account for yield. An optional serving mass provides a per-serving amount.
+    """
+    if not 1 <= len(ingredients) <= 20:
+        raise ToolError("Supply between 1 and 20 food ingredients.")
+
+    catalog = json.loads((DATA_ROOT / "catalog.json").read_text(encoding="utf-8"))
+    lines = []
+    sources = []
+    input_mass = Decimal(0)
+    for ingredient in ingredients:
+        material_id = ingredient["material_id"]
+        profile = catalog["materials"].get(material_id)
+        source = profile.get("source", {}) if profile is not None else {}
+        usda_ref = (
+            source.get("kind") == "reference_database"
+            and source.get("reference", "").startswith("USDA FoodData Central")
+        )
+        if profile is None or profile.get("components") or (material_id != "water" and not usda_ref):
+            raise ToolError("Choose an exact checked-in USDA food reference or water.")
+
+        amount = _positive_grams(ingredient["grams"], "Ingredient mass")
+        input_mass += amount
+        lines.append({"material_id": material_id, "quantity": {"value": str(amount), "unit": "g"}})
+        sources.append({"material_id": material_id, "name": profile["name"], "source": source})
+
+    final_mass = input_mass if final_mass_grams is None else _positive_grams(
+        final_mass_grams, "Final mass"
+    )
+    formula = {
+        "schema_version": 1,
+        "ingredients": lines,
+        "batch": {
+            "name": "Food composition",
+            "final_quantity": {"value": str(final_mass), "unit": "g"},
+        },
+    }
+    if serving_grams is not None:
+        serving_mass = _positive_grams(serving_grams, "Serving mass")
+        formula["serving"] = {"value": str(serving_mass), "unit": "g"}
+    try:
+        report = calculate(catalog, formula)
+    except CalculationError as error:
+        raise ToolError(str(error)) from error
+
+    nutrients = []
+    for item in report["nutrients"]:
+        has_evidence = Decimal(item["coverage_percent"]) > 0
+        nutrients.append({
+            "id": item["id"],
+            "unit": item["unit"],
+            "known_total_batch": item["total_batch"] if has_evidence else None,
+            "known_per_100_g": item["per_100_g"] if has_evidence else None,
+            "known_per_serving": item["per_serving"] if has_evidence else None,
+            "status": item["status"],
+            "coverage_percent": item["coverage_percent"],
+            "unknown_materials": item["unknown_materials"],
+        })
+    return {
+        "calculation_type": report["calculation_type"],
+        "input_mass_g": report["input_mass_g"],
+        "final_mass_g": report["final_mass_g"],
+        "final_mass_basis": "ingredient_total" if final_mass_grams is None else "caller_supplied",
+        "serving": report["serving"],
+        "ingredient_sources": sources,
+        "nutrients": nutrients,
+        "warnings": report["warnings"],
     }
 
 
