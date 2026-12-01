@@ -85,16 +85,23 @@ def formula_calculate_food_composition(
     ingredients: list[FoodIngredient],
     final_mass_grams: str | None = None,
     serving_grams: str | None = None,
+    explain_nutrients: list[str] | None = None,
 ) -> dict[str, object]:
     """Calculate theoretical food nutrients from exact USDA references and water.
 
     Supply positive decimal strings in grams. Supply measured final mass to
     account for yield. An optional serving mass provides a per-serving amount.
+    Request up to five exact nutrient IDs to include their contribution ledgers.
     """
     if not 1 <= len(ingredients) <= 20:
         raise ToolError("Supply between 1 and 20 food ingredients.")
 
     catalog = json.loads((DATA_ROOT / "catalog.json").read_text(encoding="utf-8"))
+    if explain_nutrients is not None and not 1 <= len(explain_nutrients) <= 5:
+        raise ToolError("Supply between 1 and 5 nutrient IDs to explain.")
+    requested_nutrients = set(explain_nutrients or [])
+    if not requested_nutrients.issubset(catalog["nutrients"]):
+        raise ToolError("Use exact nutrient IDs returned in the food composition result.")
     lines = []
     sources = []
     input_mass = Decimal(0)
@@ -136,7 +143,7 @@ def formula_calculate_food_composition(
     nutrients = []
     for item in report["nutrients"]:
         has_evidence = Decimal(item["coverage_percent"]) > 0
-        nutrients.append({
+        nutrient = {
             "id": item["id"],
             "unit": item["unit"],
             "known_total_batch": item["total_batch"] if has_evidence else None,
@@ -145,7 +152,10 @@ def formula_calculate_food_composition(
             "status": item["status"],
             "coverage_percent": item["coverage_percent"],
             "unknown_materials": item["unknown_materials"],
-        })
+        }
+        if item["id"] in requested_nutrients:
+            nutrient["contributions"] = item["contributions"]
+        nutrients.append(nutrient)
     return {
         "calculation_type": report["calculation_type"],
         "input_mass_g": report["input_mass_g"],
