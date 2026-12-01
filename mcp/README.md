@@ -10,6 +10,9 @@ The food-composition tool accepts exact checked-in USDA food IDs and water.
 Supply quantities as decimal strings in grams. You can also supply measured
 final batch mass and serving mass. Results include ingredient sources and
 the known contribution for each nutrient, with missing values left unknown.
+Pass up to five exact IDs in `explain_nutrients` to see the calculation
+engine's ingredient contributions, quantities, source bases, and units for
+those nutrients.
 Saved formulas, external provider lookups and ingredient writes remain in the
 application.
 

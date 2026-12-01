@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 from mcp import Client, StdioServerParameters
@@ -53,8 +54,36 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(energy["known_per_100_g"], "145.125")
                 self.assertEqual(energy["known_per_serving"], "58.05")
                 self.assertEqual(energy["status"], "complete")
+                self.assertNotIn("contributions", energy)
                 self.assertIn("USDA FoodData Central",
                               report["ingredient_sources"][0]["source"]["reference"])
+
+                explained = await client.call_tool("formula_calculate_food_composition", {
+                    "ingredients": [
+                        {"material_id": "granulated_sugar", "grams": "30"},
+                        {"material_id": "water", "grams": "70"},
+                    ],
+                    "final_mass_grams": "80",
+                    "serving_grams": "40",
+                    "explain_nutrients": ["energy"],
+                })
+                self.assertFalse(explained.is_error, explained.content)
+                explained_rows = explained.structured_content["nutrients"]
+                self.assertEqual(
+                    [row["id"] for row in explained_rows if "contributions" in row],
+                    ["energy"],
+                )
+                explained_energy = next(row for row in explained_rows if row["id"] == "energy")
+                contributions = explained_energy["contributions"]
+                self.assertIn("granulated_sugar", {row["material_id"] for row in contributions})
+                self.assertEqual(
+                    sum(Decimal(row["total_batch"]) for row in contributions),
+                    Decimal(explained_energy["known_total_batch"]),
+                )
+                self.assertEqual(
+                    sum(Decimal(row["per_serving"]) for row in contributions),
+                    Decimal(explained_energy["known_per_serving"]),
+                )
 
                 cocoa = await client.call_tool("formula_calculate_food_composition", {
                     "ingredients": [{"material_id": "cocoa_powder", "grams": "25"}],
@@ -78,6 +107,12 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                         "formula_calculate_food_composition",
                         {"ingredients": [{"material_id": "water", "grams": "1e1000"}]},
                         "positive decimal string",
+                    ),
+                    (
+                        "formula_calculate_food_composition",
+                        {"ingredients": [{"material_id": "water", "grams": "20"}],
+                         "explain_nutrients": ["unknown-nutrient"]},
+                        "Use exact nutrient IDs",
                     ),
                     (
                         "formula_get_ingredient_reference", {"material_id": "../../output"},
