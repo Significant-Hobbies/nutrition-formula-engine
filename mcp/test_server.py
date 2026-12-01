@@ -8,6 +8,46 @@ from mcp import Client, StdioServerParameters
 
 
 class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reviewed_upload_reports_unresolved_and_confirmed_ingredients(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        contents = (
+            "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\n"
+            "Reviewed cane sugar\t30\tg\nWater\t60\tg\nLocal unknown fixture grain\t10\tg\n"
+        )
+        async with Client(StdioServerParameters(
+            command=sys.executable, args=["-B", str(server_path)],
+        )) as client:
+            result = await client.call_tool("formula_analyze_reviewed_tsv", {
+                "contents": contents,
+                "accepted_aliases": [{"alias": "Reviewed cane sugar", "material_id": "granulated_sugar"}],
+            })
+            self.assertFalse(result.is_error, result.content)
+            report = result.structured_content
+            self.assertEqual(report["basis_label"], "per 100 g")
+            self.assertEqual(report["calculation"]["arithmetic"], "Python Decimal")
+            self.assertIn("nutrition_catalog_fingerprint", report["calculation"])
+            self.assertEqual(report["formula_rows"][1]["material_id"], "granulated_sugar")
+            self.assertTrue(report["formula_rows"][3]["unresolved"])
+            self.assertTrue(report["formula_rows"][3]["needs_review"])
+            energy = next(row for row in report["screened_components"] if row["id"] == "energy")
+            self.assertEqual(energy["value"], "116.1")
+            self.assertEqual(energy["status"], "partial")
+            self.assertEqual(energy["range"]["kind"], "lower_bound")
+            self.assertTrue(report["markdown"])
+
+            for args, message in [
+                ({"contents": contents.replace("FINISHED BATCH", "Incorrect row")}, "FINISHED BATCH"),
+                ({"contents": contents.replace("\t100\t", "\t1e1000000\t")}, "decimal range"),
+                ({"contents": contents.replace("\t100\t", "\t1e-1000000\t")}, "decimal range"),
+                ({"contents": contents, "accepted_aliases": [{
+                    "alias": "Reviewed cane sugar", "material_id": "not_a_local_material",
+                }]}, "exact local material IDs"),
+            ]:
+                with self.subTest(message=message):
+                    invalid = await client.call_tool("formula_analyze_reviewed_tsv", args)
+                    self.assertTrue(invalid.is_error)
+                    self.assertIn(message, invalid.content[0].text)
+
     async def test_catalogue_functions_over_stdio(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         with tempfile.TemporaryDirectory() as cwd:
@@ -18,7 +58,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
-                    "formula_calculate_food_composition",
+                    "formula_calculate_food_composition", "formula_analyze_reviewed_tsv",
                 })
 
                 found = await client.call_tool("formula_search_ingredients", {
