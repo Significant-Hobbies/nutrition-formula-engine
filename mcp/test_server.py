@@ -17,6 +17,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
+                    "formula_calculate_food_composition",
                 })
 
                 found = await client.call_tool("formula_search_ingredients", {
@@ -34,7 +35,50 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(water.structured_content["profile"]["nutrients"], {})
                 self.assertIn("reference", water.structured_content["profile"]["source"])
 
+                composition = await client.call_tool("formula_calculate_food_composition", {
+                    "ingredients": [
+                        {"material_id": "granulated_sugar", "grams": "30"},
+                        {"material_id": "water", "grams": "70"},
+                    ],
+                    "final_mass_grams": "80",
+                    "serving_grams": "40",
+                })
+                self.assertFalse(composition.is_error, composition.content)
+                report = composition.structured_content
+                self.assertEqual(report["input_mass_g"], "100")
+                self.assertEqual(report["final_mass_g"], "80")
+                self.assertEqual(report["final_mass_basis"], "caller_supplied")
+                energy = next(row for row in report["nutrients"] if row["id"] == "energy")
+                self.assertEqual(energy["known_total_batch"], "116.1")
+                self.assertEqual(energy["known_per_100_g"], "145.125")
+                self.assertEqual(energy["known_per_serving"], "58.05")
+                self.assertEqual(energy["status"], "complete")
+                self.assertIn("USDA FoodData Central",
+                              report["ingredient_sources"][0]["source"]["reference"])
+
+                cocoa = await client.call_tool("formula_calculate_food_composition", {
+                    "ingredients": [{"material_id": "cocoa_powder", "grams": "25"}],
+                })
+                self.assertFalse(cocoa.is_error, cocoa.content)
+                self.assertEqual(cocoa.structured_content["final_mass_basis"], "ingredient_total")
+                unknown = [
+                    row for row in cocoa.structured_content["nutrients"]
+                    if row["coverage_percent"] == "0"
+                ]
+                self.assertTrue(unknown)
+                self.assertTrue(all(row["known_total_batch"] is None for row in unknown))
+
                 for tool, args, message in [
+                    (
+                        "formula_calculate_food_composition",
+                        {"ingredients": [{"material_id": "lysine_hcl_pure_assumed", "grams": "10"}]},
+                        "Choose an exact checked-in USDA food reference",
+                    ),
+                    (
+                        "formula_calculate_food_composition",
+                        {"ingredients": [{"material_id": "water", "grams": "1e1000"}]},
+                        "positive decimal string",
+                    ),
                     (
                         "formula_get_ingredient_reference", {"material_id": "../../output"},
                         "No local reference matches",

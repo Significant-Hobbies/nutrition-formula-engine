@@ -1,14 +1,17 @@
-# Nutrition Formula Engine ingredient MCP
+# Nutrition Formula Engine MCP
 
-This local stdio server exposes two read-only tools for the same checked-in
-ingredient reference catalogues used by the local search engine. Search
+This local stdio server exposes three read-only tools backed by the same
+reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
 nutrient values with their original units.
 
-The server uses only the public checked-in reference catalogues. Formula
-analysis, saved formulas, external provider lookups and ingredient writes
-remain in the application.
+The food-composition tool accepts exact checked-in USDA food IDs and water.
+Supply quantities as decimal strings in grams. You can also supply measured
+final batch mass and serving mass. Results include ingredient sources and
+the known contribution for each nutrient, with missing values left unknown.
+Saved formulas, external provider lookups and ingredient writes remain in the
+application.
 
 Use Python 3.12 or newer and uv. Configure the MCP client with `uv` as the
 command and these arguments:
