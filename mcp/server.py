@@ -1,4 +1,4 @@
-"""Local stdio tools for ingredient references and food composition."""
+"""Local stdio tools for ingredient references, formulation, and saved public workspaces."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from typing import Literal, NotRequired, TypedDict
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+
+from public_formulas import get_public_formula, list_public_formulas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nutrition_formula.engine import CalculationError, calculate
@@ -28,7 +30,8 @@ mcp = MCPServer(
         "candidates and require confirmation. Reference records preserve their original units, "
         "source and assumptions. Calculate food composition using exact USDA material IDs "
         "or the checked-in water reference. Use the reviewed TSV tool for the web app's "
-        "full composition report and ingredient review. Unknown nutrient values stay unknown."
+        "full composition report and ingredient review. Unknown nutrient values stay unknown. "
+        "Public workspace reads use the deployed formula catalogue and its recorded report versions."
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -267,6 +270,21 @@ def formula_calculate_food_composition(
         "nutrients": nutrients,
         "warnings": report["warnings"],
     }
+
+
+PUBLIC_READ = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+
+
+@mcp.tool(annotations=PUBLIC_READ, structured_output=True)
+def formula_list_public_workspaces(limit: int = 20, offset: int = 0) -> dict[str, object]:
+    """Browse the public saved formulas from Recent Formulas, with their current saved versions."""
+    return list_public_formulas(limit, offset)
+
+
+@mcp.tool(annotations=PUBLIC_READ, structured_output=True)
+def formula_get_public_workspace(formula_id: str, version: int | None = None) -> dict[str, object]:
+    """Read one public formula's version history or open one exact saved report by version."""
+    return get_public_formula(formula_id, version)
 
 
 if __name__ == "__main__":
