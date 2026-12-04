@@ -1622,9 +1622,8 @@ document.querySelector("#download-requests").addEventListener("click", () => {
   if (!latestResult) return;
   const readiness = buildResultReadiness(displayedResult(), labelReviewOptions());
   const label = currentOutputSnapshot().label;
-  const labelRequests = label ? ["", "ADDITIVE IDENTITY / SUITABILITY", ...label.additiveIssues.map((issue) => `- ${issue.ingredient}: ${issue.needed}`),
-    "", "PRODUCT DECLARATIONS TO COMPLETE", ...label.productDetails.missing.map((item) => `- ${item}`), "", label.productDetails.note].join("\n") : "";
-  downloadBlob(new Blob([senderChecklist(readiness, document.querySelector("#label-product-name").value || latestResult.product_name), labelRequests], { type: "text/plain;charset=utf-8" }), "sender-information-needed.txt");
+  const productName = document.querySelector("#label-product-name").value || latestResult.product_name;
+  downloadBlob(new Blob([senderChecklist(readiness, productName, label)], { type: "text/plain;charset=utf-8" }), "sender-information-needed.txt");
   recordAudit("sender_checklist_downloaded", { request_count: readiness.requests.length });
 });
 

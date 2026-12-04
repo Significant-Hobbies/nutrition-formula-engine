@@ -3,6 +3,7 @@ import { buildAssumptionScenario, scenarioEligibility } from "../public/assumpti
 import { LABEL_DETAIL_FIELDS } from "../public/label-details.js";
 import { buildNutritionLabel, identityReviewKey, labelPrintReview } from "../public/nutrition-label.js";
 import { RDA_SOURCE_URL } from "../public/rda-reference.js";
+import { buildResultReadiness, senderChecklist } from "../public/result-readiness.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -90,7 +91,7 @@ ${(result.assumption_scenario?.assumptions || []).map((note) => `<p class="notes
 </section></div></main></body></html>`;
 }
 
-function render({ report, options, confirmations }) {
+function render({ report, options, confirmations, output }) {
   if (Object.keys(options.productDetails).some((key) => !Object.hasOwn(LABEL_DETAIL_FIELDS, key))) {
     return { error: "Use the product-detail field names from the label editor." };
   }
@@ -118,6 +119,10 @@ function render({ report, options, confirmations }) {
   }
   const result = buildAssumptionScenario(report, options);
   const label = buildNutritionLabel(result, options);
+  if (output === "checklist") {
+    const readiness = buildResultReadiness(result, options);
+    return { product_name: label.productName, readiness, checklist: senderChecklist(readiness, label.productName, label) };
+  }
   return { product_name: label.productName, html: printableLabel(result, label, options) };
 }
 

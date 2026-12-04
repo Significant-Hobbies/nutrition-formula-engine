@@ -135,6 +135,58 @@ def _label_quantity(value: str, field: str) -> str:
     return trimmed
 
 
+def _render_reviewed_output(
+    contents: str,
+    file_name: str,
+    accepted_aliases: list[ReviewedIngredientAlias] | None,
+    confirmed_rows: list[ConfirmedFormulaRow] | None,
+    *,
+    serving_size: str,
+    product_name: str,
+    product_details: dict[str, str] | None,
+    water_base: bool,
+    assumption_estimate: bool,
+    servings_per_pack: str = "",
+    amount_basis: str = "serving",
+    output: str = "label",
+) -> tuple[dict, str]:
+    details = product_details or {}
+    if len(product_name) > 150 or len(details) > 19 or any(
+        len(value) > 500 for value in details.values()
+    ):
+        raise ToolError("Use up to 150 characters for the name and 500 per product detail.")
+    if len(confirmed_rows or []) > 250:
+        raise ToolError("Confirm at most 250 formula rows.")
+    report = formula_analyze_reviewed_tsv(contents, file_name, accepted_aliases)
+    payload = {
+        "report": report,
+        "confirmations": confirmed_rows or [],
+        "output": output,
+        "options": {
+            "servingSize": serving_size,
+            "productName": product_name.strip(),
+            "servingsPerPack": servings_per_pack.strip(),
+            "productDetails": details,
+            "amountBasis": amount_basis,
+            "waterBase": water_base,
+            "assumptionEstimate": assumption_estimate,
+        },
+    }
+    renderer = Path(__file__).resolve().with_name("render-label.mjs")
+    try:
+        process = subprocess.run(
+            ["node", str(renderer)], input=json.dumps(payload), encoding="utf-8",
+            capture_output=True, check=True, timeout=20,
+        )
+        result = json.loads(process.stdout)
+    except FileNotFoundError as error:
+        raise ToolError("Formula export needs Node.js 22 or later on the MCP server PATH.") from error
+    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise ToolError("The local formula renderer could not complete the export.") from error
+    if "error" in result:
+        raise ToolError(result["error"])
+    return result, fingerprint(report)
+
 @mcp.tool(annotations=ToolAnnotations(
     read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False,
 ), structured_output=True)
@@ -166,41 +218,12 @@ def formula_export_draft_label(
     serving_size = _label_quantity(serving_size, "Serving size")
     if servings_per_pack.strip():
         servings_per_pack = _label_quantity(servings_per_pack, "Servings per pack")
-    details = product_details or {}
-    if len(product_name) > 150 or len(details) > 19 or any(
-        len(value) > 500 for value in details.values()
-    ):
-        raise ToolError("Use up to 150 characters for the name and 500 per product detail.")
-    if len(confirmed_rows or []) > 250:
-        raise ToolError("Confirm at most 250 formula rows.")
-    report = formula_analyze_reviewed_tsv(contents, file_name, accepted_aliases)
-    payload = {
-        "report": report,
-        "confirmations": confirmed_rows or [],
-        "options": {
-            "servingSize": serving_size,
-            "productName": product_name.strip(),
-            "servingsPerPack": servings_per_pack.strip(),
-            "productDetails": details,
-            "amountBasis": amount_basis,
-            "waterBase": water_base,
-            "assumptionEstimate": assumption_estimate,
-        },
-    }
-    renderer = Path(__file__).resolve().with_name("render-label.mjs")
-    try:
-        process = subprocess.run(
-            ["node", str(renderer)], input=json.dumps(payload), encoding="utf-8",
-            capture_output=True, check=True, timeout=20,
-        )
-        label = json.loads(process.stdout)
-    except FileNotFoundError as error:
-        raise ToolError("Draft label export needs Node.js 22 or later on the MCP server PATH.") from error
-    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
-        raise ToolError("The local draft label renderer could not complete the export.") from error
-    if "error" in label:
-        raise ToolError(label["error"])
-    report_fingerprint = fingerprint(report)
+    label, report_fingerprint = _render_reviewed_output(
+        contents, file_name, accepted_aliases, confirmed_rows,
+        serving_size=serving_size, product_name=product_name, servings_per_pack=servings_per_pack,
+        product_details=product_details, amount_basis=amount_basis,
+        water_base=water_base, assumption_estimate=assumption_estimate,
+    )
     if output_format == "pdf":
         try:
             output = print_label_pdf(label["html"])
@@ -226,6 +249,40 @@ def formula_export_draft_label(
         content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
         structured_content=result,
     )
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_export_sender_checklist(
+    contents: str,
+    file_name: str = "reviewed-formula.tsv",
+    product_name: str = "",
+    serving_size: str = "",
+    product_details: dict[str, str] | None = None,
+    water_base: bool = False,
+    assumption_estimate: bool = False,
+    accepted_aliases: list[ReviewedIngredientAlias] | None = None,
+    confirmed_rows: list[ConfirmedFormulaRow] | None = None,
+) -> dict[str, object]:
+    """Prepare the app's supplier information checklist from reviewed formula TSV.
+
+    Get the missing ingredient specifications, assays, finished yield and
+    product declarations as text, along with the structured readiness result.
+    Omit the serving size to add it to the checklist. Supply only confirmed
+    ingredient identities and operator-provided product details.
+    """
+    if serving_size:
+        serving_size = _label_quantity(serving_size, "Serving size")
+    result, report_fingerprint = _render_reviewed_output(
+        contents, file_name, accepted_aliases, confirmed_rows,
+        serving_size=serving_size, product_name=product_name, product_details=product_details,
+        water_base=water_base, assumption_estimate=assumption_estimate, output="checklist",
+    )
+    return {
+        **result,
+        "media_type": "text/plain",
+        "file_name": "sender-information-needed.txt",
+        "report_fingerprint": report_fingerprint,
+    }
 
 
 def _comparison_components(previous: dict, current: dict) -> list[dict[str, object]]:
