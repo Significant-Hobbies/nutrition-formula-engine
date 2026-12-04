@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nutrition_formula.engine import CalculationError, calculate
 from nutrition_formula.http_api import validate_accepted_aliases
 from nutrition_formula.ingredient_search import DATA_ROOT, local_material, search_local_ingredients
-from nutrition_formula.tsv import FormulaUploadError
+from nutrition_formula.tsv import MAX_INGREDIENTS, MAX_UPLOAD_BYTES, FormulaUploadError
 from nutrition_formula.upload_analysis import analyze_formula_upload
 from nutrition_formula.versioning import fingerprint, report_delta
 
@@ -31,7 +31,8 @@ mcp = MCPServer(
         "Use the checked-in food and chemical reference catalogues. Search matches are "
         "candidates and require confirmation. Reference records preserve their original units, "
         "source and assumptions. Calculate food composition using exact USDA material IDs "
-        "or the checked-in water reference. Use the reviewed TSV tool for the web app's "
+        "or the checked-in water reference. Prepare pasted text or JSON as draft rows for review. "
+        "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
         "Export reviewed TSV as a printable draft using the same label calculations. "
         "Public workspace reads use the deployed formula catalogue and its recorded report versions."
@@ -95,6 +96,45 @@ class ReviewedFormula(TypedDict):
 class ConfirmedFormulaRow(TypedDict):
     row_number: int
     material_id: str
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_prepare_text(
+    contents: str,
+    input_basis: Literal["dose", "batch"] = "dose",
+    dose_volume_ml: str = "15",
+) -> dict[str, object]:
+    """Prepare pasted formula text, CSV, TSV, or JSON as editable draft rows.
+
+    Uses the application's parser and returns canonical draft TSV, row-level
+    source evidence, and any unparsed notes. Inspect the rows before analysis.
+    """
+    try:
+        byte_count = len(contents.encode("utf-8"))
+    except UnicodeError as error:
+        raise ToolError("Supply UTF-8 formula text.") from error
+    if byte_count > MAX_UPLOAD_BYTES:
+        raise ToolError(f"Supply at most {MAX_UPLOAD_BYTES} bytes of formula text.")
+    if len(dose_volume_ml) > 25:
+        raise ToolError("Supply a dose volume of at most 25 characters.")
+    preparer = Path(__file__).resolve().with_name("prepare-input.mjs")
+    payload = {
+        "contents": contents, "inputBasis": input_basis, "doseVolume": dose_volume_ml,
+        "maxRows": MAX_INGREDIENTS + 1, "maxBytes": MAX_UPLOAD_BYTES,
+    }
+    try:
+        process = subprocess.run(
+            ["node", str(preparer)], input=json.dumps(payload), encoding="utf-8",
+            capture_output=True, check=True, timeout=20,
+        )
+        result = json.loads(process.stdout)
+    except FileNotFoundError as error:
+        raise ToolError("Formula preparation needs Node.js 22 or later on the MCP server PATH.") from error
+    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise ToolError("The local formula parser could not prepare the input.") from error
+    if "error" in result:
+        raise ToolError(result["error"])
+    return result
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)

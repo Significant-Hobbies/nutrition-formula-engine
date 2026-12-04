@@ -12,6 +12,61 @@ from mcp import Client, StdioServerParameters
 
 
 class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prepare_text_returns_reviewable_rows_and_correction_evidence(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            dose = await client.call_tool("formula_prepare_text", {
+                "contents": "Granulated sugar 4,5 g\nWater 10 mL\nSupplier assay pending",
+            })
+            self.assertFalse(dose.is_error, dose.content)
+            draft = dose.structured_content
+            self.assertEqual(draft["status"], "draft")
+            self.assertEqual(draft["input_basis"], "dose")
+            self.assertEqual(draft["draft_tsv"], (
+                "Item\tQuantity\tUnit\nFINISHED BATCH\t15\tmL\n"
+                "Granulated sugar\t4.5\tg\nWater\t10\tmL\n"
+            ))
+            self.assertEqual(draft["rows"][1]["input_source"]["text"], "Granulated sugar 4,5 g")
+            self.assertEqual(draft["unparsed_rows"][0]["text"], "Supplier assay pending")
+            reviewed = await client.call_tool("formula_analyze_reviewed_tsv", {
+                "contents": draft["draft_tsv"],
+            })
+            self.assertFalse(reviewed.is_error, reviewed.content)
+
+            csv = await client.call_tool("formula_prepare_text", {
+                "contents": 'Ingredient,Quantity,Unit\nFinished batch,100,g\n"Mix, sample",20,g\nWater,80,g',
+            })
+            self.assertFalse(csv.is_error, csv.content)
+            self.assertEqual(csv.structured_content["input_basis"], "batch")
+            self.assertIn("Mix, sample\t20\tg", csv.structured_content["draft_tsv"])
+            json_input = await client.call_tool("formula_prepare_text", {
+                "contents": '{"batch":{"quantity":"100","unit":"grams"},'
+                            '"ingredients":[{"name":"Water","quantity":"100 grams"}]}',
+            })
+            self.assertFalse(json_input.is_error, json_input.content)
+            self.assertEqual(json_input.structured_content["method"], "JSON")
+            self.assertEqual(json_input.structured_content["rows"][1]["input_source"]["json_path"], "ingredients[0]")
+
+            malformed = await client.call_tool("formula_prepare_text", {"contents": "Salt 2 oz"})
+            self.assertFalse(malformed.is_error, malformed.content)
+            correction = malformed.structured_content
+            self.assertEqual(correction["status"], "needs_correction")
+            self.assertIn("supported mass or volume unit", correction["message"])
+            self.assertEqual(correction["recovered_rows"][0]["text"], "Salt 2 oz")
+            self.assertNotIn("draft_tsv", correction)
+
+            oversized = await client.call_tool("formula_prepare_text", {"contents": "é" * 131073})
+            self.assertTrue(oversized.is_error)
+            self.assertIn("bytes", oversized.content[0].text)
+            expanded = await client.call_tool("formula_prepare_text", {"contents": "x" * 262140 + " 1 g"})
+            self.assertTrue(expanded.is_error)
+            self.assertIn("draft fits", expanded.content[0].text)
+            too_many = await client.call_tool("formula_prepare_text", {
+                "contents": "\n".join(f"Sample material {index} 1 g" for index in range(251)),
+            })
+            self.assertTrue(too_many.is_error)
+            self.assertIn("250 ingredients", too_many.content[0].text)
+
     async def test_printable_draft_label_preserves_unknowns_and_escapes_text(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         contents = (
@@ -221,7 +276,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
-                    "formula_calculate_food_composition", "formula_analyze_reviewed_tsv",
+                    "formula_calculate_food_composition", "formula_prepare_text", "formula_analyze_reviewed_tsv",
                     "formula_compare_reviewed_tsv",
                     "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
