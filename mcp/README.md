@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes fourteen tools backed by the same
+This local stdio server exposes fifteen tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -61,6 +61,13 @@ Use `formula_export_sender_checklist` to prepare the application's supplier
 checklist from reviewed TSV. It returns plain text and structured readiness
 and includes missing assays, composition, finished yield and declarations.
 Leave the serving size blank if it still needs confirmation.
+
+Use `formula_export_reviewed_report` to download the browser's edited report
+as JSON or Markdown. Pass label details, ingredient confirmations, input basis,
+and row-aligned source evidence from the prepared draft as applicable. The report
+includes label review, readiness, and source notes. When you request an eligible
+assumption estimate, JSON also carries the original calculation. The response links
+to a private temporary file on the machine running the server.
 
 Use `formula_list_public_workspaces` to browse the public records from
 Recent Formulas. `formula_get_public_workspace` lists recorded versions or

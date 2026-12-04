@@ -4,6 +4,7 @@ import { LABEL_DETAIL_FIELDS } from "../public/label-details.js";
 import { buildNutritionLabel, identityReviewKey, labelPrintReview } from "../public/nutrition-label.js";
 import { RDA_SOURCE_URL } from "../public/rda-reference.js";
 import { buildResultReadiness, senderChecklist } from "../public/result-readiness.js";
+import { buildReportDownload } from "../public/report-download.js";
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -116,6 +117,12 @@ function render({ report, options, confirmations, output }) {
   if (options.assumptionEstimate) {
     const eligibility = scenarioEligibility(report, options);
     if (!eligibility.allowed) return { error: eligibility.reason };
+  }
+  if (output === "json" || output === "markdown") {
+    options.productDetails = Object.fromEntries(Object.keys(LABEL_DETAIL_FIELDS).map((key) => [
+      key, options.productDetails[key] ?? "",
+    ]));
+    return buildReportDownload(report, options, output);
   }
   const result = buildAssumptionScenario(report, options);
   const label = buildNutritionLabel(result, options);

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import shutil
 import sys
@@ -356,6 +357,70 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(same.is_error)
             self.assertEqual(same.structured_content["components"], [])
 
+    async def test_reviewed_report_files_preserve_label_edits_and_original_evidence(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        args = {
+            "contents": "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tmL\nNiacinamide\t0.01\tg\n",
+            "file_name": "report-fixture.tsv",
+            "input_basis": "batch",
+            "serving_size": "5",
+            "amount_basis": "100",
+            "product_name": "Reviewed drink",
+            "product_details": {"category": "food", "storage": "Keep cool"},
+            "water_base": True,
+            "assumption_estimate": True,
+            "confirmed_rows": [{"row_number": 2, "material_id": "niacinamide_pure"}],
+            "input_provenance": {
+                "version": 1,
+                "rows": [None, {
+                    "method": "pdf-text", "page": 3, "line": 2,
+                    "original": {"item": "Niacinamide", "quantity": "0.01", "unit": "g"},
+                }],
+            },
+        }
+        transport = StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])
+        async with Client(transport) as client:
+            fingerprints = []
+            for output_format, mime in (("json", "application/json"), ("markdown", "text/markdown")):
+                result = await client.call_tool("formula_export_reviewed_report", {
+                    **args, "output_format": output_format,
+                })
+                self.assertFalse(result.is_error, result.content)
+                metadata = result.structured_content
+                fingerprints.append(metadata["report_fingerprint"])
+                path = Path(unquote(urlsplit(metadata["uri"]).path))
+                self.addCleanup(shutil.rmtree, path.parent)
+                raw = path.read_bytes()
+                self.assertEqual(metadata["media_type"], mime)
+                self.assertEqual(metadata["sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(metadata["bytes"], len(raw))
+                link = next(part for part in result.content if part.type == "resource_link")
+                self.assertEqual(str(link.uri), metadata["uri"])
+                if os.name != "nt":
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+                if output_format == "json":
+                    report = json.loads(raw)
+                    self.assertTrue(report["assumption_scenario"]["active"])
+                    self.assertNotIn("assumption_scenario", report["source_result"])
+                    self.assertEqual(report["source_result"]["input_provenance"], args["input_provenance"])
+                    self.assertEqual(report["label"]["productName"], "Reviewed drink")
+                    self.assertEqual(report["label"]["servingSize"], "5")
+                    self.assertEqual(report["label_review"]["amountBasis"], "100")
+                    self.assertEqual(len(report["label_review"]["confirmedIdentities"]), 1)
+                else:
+                    markdown = raw.decode("utf-8")
+                    self.assertIn("# Reviewed drink", markdown)
+                    self.assertIn("Per 100 mL", markdown)
+                    self.assertIn("Keep cool", markdown)
+                    self.assertIn("Original source results are retained", markdown)
+                    self.assertIn("page 3", markdown.lower())
+            self.assertEqual(fingerprints[0], fingerprints[1])
+
+            denied = await client.call_tool("formula_export_reviewed_report", {**args, "water_base": False})
+            self.assertTrue(denied.is_error)
+            self.assertIn("Select water", denied.content[0].text)
+
     async def test_catalogue_functions_over_stdio(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         with tempfile.TemporaryDirectory() as cwd:
@@ -372,6 +437,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
                     "formula_list_shared_ingredients",
+                    "formula_export_reviewed_report",
                     "formula_export_session_audit",
                 })
 

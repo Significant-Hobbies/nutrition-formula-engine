@@ -10,7 +10,10 @@ const app = await readFile(new URL("../public/app.js", import.meta.url), "utf8")
 // DOM fixture. Browser qualification additionally exercises real file parsers.
 const prepare = app.slice(app.indexOf("async function prepareInput()"), app.indexOf('prepareButton.addEventListener("click", prepareInput);'))
   .replace('import("./ingestion.js")', 'Promise.resolve({ ingestFile })');
-const confirm = app.slice(app.indexOf('calculateButton.addEventListener("click", async () => {'), app.indexOf("function currentOutputSnapshot()"));
+const confirmStart = app.indexOf('calculateButton.addEventListener("click", async () => {');
+const confirmEnd = app.indexOf("\n});", confirmStart);
+assert(confirmStart >= 0 && confirmEnd > confirmStart);
+const confirm = app.slice(confirmStart, confirmEnd + 4);
 for (const [kind, method, publishedMatch] of [["paste", "pasted text", false], ["file", "text file", false], ["file", "PDF embedded text", false], ["file", "image OCR", false], ["paste", "pasted text", true]]) {
   test(`${method} ${publishedMatch ? "matching published values" : kind} requires explicit confirmation`, async () => {
     const nodes = new Map();
