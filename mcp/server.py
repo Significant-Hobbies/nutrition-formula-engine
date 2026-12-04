@@ -36,7 +36,7 @@ mcp = MCPServer(
         "Use the checked-in food and chemical reference catalogues. Search matches are "
         "candidates and require confirmation. Reference records preserve their original units, "
         "source and assumptions. Calculate food composition using exact USDA material IDs "
-        "or the checked-in water reference. Prepare pasted text, JSON, or an XLSX worksheet as draft rows for review. "
+        "or the checked-in water reference. Prepare pasted text, JSON, a worksheet, a PDF, or an image as draft rows for review. "
         "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
         "Export reviewed TSV as a printable draft using the same label calculations. "
@@ -44,7 +44,7 @@ mcp = MCPServer(
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-MAX_XLSX_BYTES = 2 * 1024 * 1024
+MAX_BINARY_INPUT_BYTES = 2 * 1024 * 1024
 MAX_XLSX_INFLATED_BYTES = 16 * 1024 * 1024
 MAX_XLSX_ENTRIES = 128
 PROFILE_FIELDS = (
@@ -116,11 +116,14 @@ def _prepare_formula_input(
         "contents": contents, "inputBasis": input_basis, "doseVolume": dose_volume_ml,
         "inputFormat": input_format, "maxRows": MAX_INGREDIENTS + 1, "maxBytes": MAX_UPLOAD_BYTES,
     }
-    node_memory = ["--max-old-space-size=128"] if input_format == "xlsx" else []
+    document = input_format in ("pdf", "image")
+    node_memory = ["--max-old-space-size=256"] if document else (
+        ["--max-old-space-size=128"] if input_format == "xlsx" else []
+    )
     try:
         process = subprocess.run(
             ["node", *node_memory, str(preparer)], input=json.dumps(payload), encoding="utf-8",
-            capture_output=True, check=True, timeout=20,
+            capture_output=True, check=True, timeout=120 if document else 20,
         )
         result = json.loads(process.stdout)
     except FileNotFoundError as error:
@@ -152,16 +155,20 @@ def formula_prepare_text(
     return _prepare_formula_input(contents, input_basis, dose_volume_ml, input_format="text")
 
 
-def _checked_xlsx(contents_base64: str) -> str:
-    if len(contents_base64) > 4 * ((MAX_XLSX_BYTES + 2) // 3):
-        raise ToolError("Supply an XLSX workbook of at most 2 MiB.")
+def _base64_file_bytes(contents_base64: str, label: str) -> bytes:
+    if len(contents_base64) > 4 * ((MAX_BINARY_INPUT_BYTES + 2) // 3):
+        raise ToolError(f"Supply {label} of at most 2 MiB.")
     try:
         contents = b64decode(contents_base64, validate=True)
     except (Base64Error, ValueError) as error:
-        raise ToolError("Supply the XLSX file bytes as base64.") from error
-    if len(contents) > MAX_XLSX_BYTES:
-        raise ToolError("Supply an XLSX workbook of at most 2 MiB.")
+        raise ToolError("Supply the file bytes as base64.") from error
+    if len(contents) > MAX_BINARY_INPUT_BYTES:
+        raise ToolError(f"Supply {label} of at most 2 MiB.")
+    return contents
 
+
+def _checked_xlsx(contents_base64: str) -> str:
+    contents = _base64_file_bytes(contents_base64, "an XLSX workbook")
     buffer = BytesIO()
     try:
         with ZipFile(BytesIO(contents)) as workbook:
@@ -201,6 +208,25 @@ def formula_prepare_xlsx(
     """
     checked = _checked_xlsx(contents_base64)
     return _prepare_formula_input(checked, input_basis, dose_volume_ml, input_format="xlsx")
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_prepare_document(
+    contents_base64: str,
+    document_type: Literal["pdf", "image"],
+    input_basis: Literal["dose", "batch"] = "dose",
+    dose_volume_ml: str = "15",
+) -> dict[str, object]:
+    """Prepare a PDF or PNG, JPEG, WebP, or BMP formula for review.
+
+    Pass file bytes as base64, up to 2 MiB before encoding. Use up to eight PDF
+    pages. Text is extracted locally, with local English OCR for scanned pages
+    and images. Draft rows preserve source coordinates and OCR evidence.
+    """
+    data = _base64_file_bytes(contents_base64, "a document")
+    if document_type == "pdf" and b"%PDF-" not in data[:1024]:
+        raise ToolError("Supply a readable PDF document.")
+    return _prepare_formula_input(contents_base64, input_basis, dose_volume_ml, input_format=document_type)
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)

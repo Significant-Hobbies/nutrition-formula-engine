@@ -4,11 +4,11 @@ import { readSheet } from "read-excel-file/browser";
 import { createWorker, OEM, PSM } from "tesseract.js";
 
 import { normalizeMatrix, normalizeText, normalizePages } from "./input-normalizer.js";
+import { MAX_PDF_PAGES, pdfPageText } from "./pdf-page-text.js";
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export const MAX_INPUT_BYTES = 12 * 1024 * 1024;
-const MAX_PDF_PAGES = 8;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/bmp"]);
 const TEXT_EXTENSIONS = new Set(["tsv", "csv", "txt", "json", "md"]);
 
@@ -91,20 +91,6 @@ async function recognizeImage(image, onProgress, signal) {
     if (!signal?.aborted) resetOcrWorker(attempt);
     throw error;
   }
-}
-
-function pdfPageText(items) {
-  const lines = new Map();
-  for (const item of items) {
-    if (!item.str?.trim() || !item.transform) continue;
-    const y = Math.round(item.transform[5] / 4) * 4;
-    if (!lines.has(y)) lines.set(y, []);
-    lines.get(y).push({ x: item.transform[4], text: item.str.trim() });
-  }
-  return [...lines.entries()]
-    .sort(([yA], [yB]) => yB - yA)
-    .map(([, pieces]) => pieces.sort((a, b) => a.x - b.x).map((piece) => piece.text).join(" "))
-    .join("\n");
 }
 
 async function renderPdfPage(page, signal) {

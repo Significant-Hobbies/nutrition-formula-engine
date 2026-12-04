@@ -15,6 +15,9 @@
   "license": "UNLICENSED",
   "packageManager": "pnpm@10.33.2",
   "dependencies": {
+    "@napi-rs/canvas": "1.0.9",
+    "@tesseract.js-data/eng": "1.0.0",
+    "image-size": "2.3.0",
     "pdfjs-dist": "6.3.289",
     "read-excel-file": "9.3.10",
     "tesseract.js": "7.0.0"
