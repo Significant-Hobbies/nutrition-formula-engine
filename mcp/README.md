@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes eight read-only tools backed by the same
+This local stdio server exposes eight tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -28,9 +28,12 @@ ingredient can leave a lower bound visible. The numerical change is omitted
 when either side is partial.
 
 Use `formula_export_draft_label` to turn reviewed TSV and a serving size into a
-printable HTML draft. Save its `html` as `draft-nutrition-label.html`, open it
-locally, and use the browser's Print or Save as PDF command. Choose `serving` or
-`100` for the amount column. Both use per-serving reference percentages and
+printable HTML or PDF draft. HTML is returned inline. Set `output_format`
+to `pdf` to print the same draft in local Chrome or Chromium and receive a
+file link, size, and SHA-256 checksum. The PDF is stored in a private
+temporary folder. Move it out of that folder to keep it. Set
+`FORMULA_CHROMIUM_PATH` if Chrome or Chromium is elsewhere. Choose `serving`
+or `100` for the amount column. Both use per-serving reference percentages and
 retain unresolved ingredients and lower bounds. Optional product details use
 the [label editor field names](../public/label-details.js). Confirm label rows
 with their one-based `formula_rows` positions and exact material IDs from the

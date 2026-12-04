@@ -1,8 +1,12 @@
+import hashlib
+import os
+import shutil
 import sys
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from mcp import Client, StdioServerParameters
 
@@ -59,6 +63,44 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     invalid = await client.call_tool("formula_export_draft_label", {**args, **invalid_args})
                     self.assertTrue(invalid.is_error)
                     self.assertIn(message, invalid.content[0].text)
+
+    @unittest.skipUnless(os.environ.get("FORMULA_CHROMIUM_PATH"), "local Chrome path is not configured")
+    async def test_draft_label_pdf_keeps_report_identity_and_returns_private_file(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        args = {
+            "contents": (
+                "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\n"
+                "Granulated sugar\t30\tg\nWater\t60\tg\nUnknown grain\t10\tg\n"
+            ),
+            "serving_size": "20",
+            "product_name": "Local draft PDF fixture",
+        }
+        transport = StdioServerParameters(
+            command=sys.executable, args=["-B", str(server_path)],
+            env={"FORMULA_CHROMIUM_PATH": os.environ["FORMULA_CHROMIUM_PATH"]},
+        )
+        async with Client(transport) as client:
+            html = await client.call_tool("formula_export_draft_label", args)
+            pdf = await client.call_tool("formula_export_draft_label", {**args, "output_format": "pdf"})
+            self.assertFalse(pdf.is_error, pdf.content)
+            result = pdf.structured_content
+            self.assertEqual(result["report_fingerprint"], html.structured_content["report_fingerprint"])
+            self.assertEqual(result["media_type"], "application/pdf")
+            self.assertEqual(result["file_name"], "draft-nutrition-label.pdf")
+            parsed = urlsplit(result["uri"])
+            self.assertEqual(parsed.scheme, "file")
+            path = Path(unquote(parsed.path))
+            self.addCleanup(shutil.rmtree, path.parent)
+            link = next(part for part in pdf.content if part.type == "resource_link")
+            self.assertEqual(str(link.uri), result["uri"])
+            self.assertEqual(link.mime_type, "application/pdf")
+            data = path.read_bytes()
+            self.assertEqual(link.size, len(data))
+            self.assertEqual(result["bytes"], len(data))
+            self.assertEqual(result["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertTrue(data.startswith(b"%PDF-"))
+            if os.name != "nt":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     async def test_reviewed_upload_reports_unresolved_and_confirmed_ingredients(self):
         server_path = Path(__file__).resolve().with_name("server.py")

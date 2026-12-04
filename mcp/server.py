@@ -8,12 +8,13 @@ import subprocess
 import sys
 from decimal import Decimal, DecimalException, Subnormal, localcontext
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 
+from label_pdf import LabelPDFError, print_label_pdf
 from public_formulas import get_public_formula, list_public_formulas
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -134,7 +135,9 @@ def _label_quantity(value: str, field: str) -> str:
     return trimmed
 
 
-@mcp.tool(annotations=READ_ONLY, structured_output=True)
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False,
+), structured_output=True)
 def formula_export_draft_label(
     contents: str,
     serving_size: str,
@@ -147,8 +150,9 @@ def formula_export_draft_label(
     assumption_estimate: bool = False,
     accepted_aliases: list[ReviewedIngredientAlias] | None = None,
     confirmed_rows: list[ConfirmedFormulaRow] | None = None,
-) -> dict[str, object]:
-    """Export a self-contained printable HTML draft from reviewed formula TSV.
+    output_format: Literal["html", "pdf"] = "html",
+) -> Annotated[CallToolResult, dict[str, object]]:
+    """Export a printable HTML or PDF draft from reviewed formula TSV.
 
     Serving size uses the formula's g or mL basis. The amount column can show
     per serving or per 100 g/mL; reference percentages always use the serving.
@@ -156,8 +160,8 @@ def formula_export_draft_label(
     field names. Confirmed rows refer to the one-based formula_rows positions
     returned by formula_analyze_reviewed_tsv, with the exact selected material
     IDs. An assumption estimate requires an eligible recipe and explicit water
-    base. Save the returned html with the suggested file name and open it to
-    print or save as PDF. No formula or label is uploaded or saved by this tool.
+    base. HTML is returned inline. PDF uses local Chrome and returns a private
+    temporary file link. Formula inputs and exports stay on this machine.
     """
     serving_size = _label_quantity(serving_size, "Serving size")
     if servings_per_pack.strip():
@@ -196,12 +200,32 @@ def formula_export_draft_label(
         raise ToolError("The local draft label renderer could not complete the export.") from error
     if "error" in label:
         raise ToolError(label["error"])
-    return {
+    report_fingerprint = fingerprint(report)
+    if output_format == "pdf":
+        try:
+            output = print_label_pdf(label["html"])
+        except LabelPDFError as error:
+            raise ToolError(str(error)) from error
+        result = {**output, "product_name": label["product_name"], "report_fingerprint": report_fingerprint}
+        link = ResourceLink(
+            type="resource_link", uri=output["uri"], name=output["file_name"],
+            mime_type=output["media_type"], size=output["bytes"],
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False)), link],
+            structured_content=result,
+        )
+
+    result = {
         **label,
         "media_type": "text/html",
         "file_name": "draft-nutrition-label.html",
-        "report_fingerprint": fingerprint(report),
+        "report_fingerprint": report_fingerprint,
     }
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
+        structured_content=result,
+    )
 
 
 def _comparison_components(previous: dict, current: dict) -> list[dict[str, object]]:
