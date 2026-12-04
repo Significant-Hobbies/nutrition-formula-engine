@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import subprocess
@@ -21,6 +22,7 @@ from mcp.types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 
 from label_pdf import LabelPDFError, print_label_pdf
 from public_formulas import get_public_formula, list_public_formulas
+from session_audit import FormulaSessionAudit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nutrition_formula.engine import CalculationError, calculate
@@ -40,7 +42,8 @@ mcp = MCPServer(
         "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
         "Export reviewed TSV as a printable draft using the same label calculations. "
-        "Public workspace reads use the deployed formula catalogue and its recorded report versions."
+        "Public workspace reads use the deployed formula catalogue and its recorded report versions. "
+        "Export the current local MCP session's tool activity as a privacy-preserving audit log."
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -586,5 +589,17 @@ def formula_get_public_workspace(formula_id: str, version: int | None = None) ->
     return get_public_formula(formula_id, version)
 
 
+async def run_stdio() -> None:
+    audit = FormulaSessionAudit({tool.name for tool in await mcp.list_tools()})
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    async def formula_export_session_audit() -> dict[str, object]:
+        """Export a JSON activity log for the current local MCP session."""
+        return audit.export()
+
+    mcp.middleware.append(audit.capture)
+    await mcp.run_stdio_async()
+
+
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    asyncio.run(run_stdio())

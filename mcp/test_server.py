@@ -371,6 +371,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     "formula_compare_reviewed_tsv",
                     "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
+                    "formula_export_session_audit",
                 })
 
                 found = await client.call_tool("formula_search_ingredients", {
