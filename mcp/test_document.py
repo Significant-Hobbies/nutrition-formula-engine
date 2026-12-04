@@ -39,18 +39,14 @@ def _scanned_pdf(jpeg: bytes) -> bytes:
 
 def _image_fixture() -> dict[str, str]:
     script = """
-        import { createCanvas } from "@napi-rs/canvas";
-        const canvas = createCanvas(1000, 300);
-        const context = canvas.getContext("2d");
-        context.fillStyle = "white";
-        context.fillRect(0, 0, 1000, 300);
-        context.fillStyle = "black";
-        context.font = "52px sans-serif";
-        context.fillText("FINISHED BATCH 100 g", 35, 95);
-        context.fillText("Sugar 60 g", 35, 175);
-        context.fillText("Water 40 g", 35, 255);
+        import { readFileSync } from "node:fs";
+        import { createCanvas, loadImage } from "@napi-rs/canvas";
+        const png = readFileSync("tests-browser/fixtures/ocr-formula.png");
+        const image = await loadImage(png);
+        const canvas = createCanvas(image.width, image.height);
+        canvas.getContext("2d").drawImage(image, 0, 0);
         console.log(JSON.stringify({
-          png: canvas.toBuffer("image/png").toString("base64"),
+          png: png.toString("base64"),
           jpeg: canvas.toBuffer("image/jpeg").toString("base64"),
           webp: canvas.toBuffer("image/webp").toString("base64"),
         }));
