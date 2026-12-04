@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes nine tools backed by the same
+This local stdio server exposes ten tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -13,6 +13,14 @@ the known contribution for each nutrient, with missing values left unknown.
 Pass up to five exact IDs in `explain_nutrients` to see the calculation
 engine's ingredient contributions, quantities, source bases, and units for
 those nutrients.
+
+Use `formula_prepare_text` to turn pasted formula text, CSV, TSV, or JSON
+into draft rows with source evidence, unparsed notes, and canonical TSV.
+The default basis and dose volume match the app's 15 mL dose. Set
+`input_basis` to `batch` for a production batch. A batch quantity declared
+in the input takes precedence. If a source row needs a correction, the tool
+returns the parser's message and any recovered rows. Review the values
+before sending the TSV to the analysis tool.
 
 Use `formula_analyze_reviewed_tsv` for the full formula review and report.
 Supply the reviewed `Item`, `Quantity`, and `Unit` TSV with `FINISHED BATCH`
