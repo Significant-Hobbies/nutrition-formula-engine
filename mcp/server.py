@@ -6,9 +6,14 @@ import json
 import re
 import subprocess
 import sys
+from base64 import b64decode, b64encode
+from binascii import Error as Base64Error
 from decimal import Decimal, DecimalException, Subnormal, localcontext
-from pathlib import Path
+from io import BytesIO
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal, NotRequired, TypedDict
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import error as ZipCompressionError
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -31,7 +36,7 @@ mcp = MCPServer(
         "Use the checked-in food and chemical reference catalogues. Search matches are "
         "candidates and require confirmation. Reference records preserve their original units, "
         "source and assumptions. Calculate food composition using exact USDA material IDs "
-        "or the checked-in water reference. Prepare pasted text or JSON as draft rows for review. "
+        "or the checked-in water reference. Prepare pasted text, JSON, or an XLSX worksheet as draft rows for review. "
         "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
         "Export reviewed TSV as a printable draft using the same label calculations. "
@@ -39,6 +44,9 @@ mcp = MCPServer(
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+MAX_XLSX_BYTES = 2 * 1024 * 1024
+MAX_XLSX_INFLATED_BYTES = 16 * 1024 * 1024
+MAX_XLSX_ENTRIES = 128
 PROFILE_FIELDS = (
     "name", "aliases", "basis", "density_g_per_ml", "nutrients", "components", "source",
     "identity_status", "identity_note", "unlisted_nutrients_are_zero",
@@ -98,6 +106,32 @@ class ConfirmedFormulaRow(TypedDict):
     material_id: str
 
 
+def _prepare_formula_input(
+    contents: str, input_basis: str, dose_volume_ml: str, *, input_format: str,
+) -> dict[str, object]:
+    if len(dose_volume_ml) > 25:
+        raise ToolError("Supply a dose volume of at most 25 characters.")
+    preparer = Path(__file__).resolve().with_name("prepare-input.mjs")
+    payload = {
+        "contents": contents, "inputBasis": input_basis, "doseVolume": dose_volume_ml,
+        "inputFormat": input_format, "maxRows": MAX_INGREDIENTS + 1, "maxBytes": MAX_UPLOAD_BYTES,
+    }
+    node_memory = ["--max-old-space-size=128"] if input_format == "xlsx" else []
+    try:
+        process = subprocess.run(
+            ["node", *node_memory, str(preparer)], input=json.dumps(payload), encoding="utf-8",
+            capture_output=True, check=True, timeout=20,
+        )
+        result = json.loads(process.stdout)
+    except FileNotFoundError as error:
+        raise ToolError("Formula preparation needs Node.js 22 or later on the MCP server PATH.") from error
+    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise ToolError("The local formula parser could not prepare the input.") from error
+    if "error" in result:
+        raise ToolError(result["error"])
+    return result
+
+
 @mcp.tool(annotations=READ_ONLY, structured_output=True)
 def formula_prepare_text(
     contents: str,
@@ -115,26 +149,58 @@ def formula_prepare_text(
         raise ToolError("Supply UTF-8 formula text.") from error
     if byte_count > MAX_UPLOAD_BYTES:
         raise ToolError(f"Supply at most {MAX_UPLOAD_BYTES} bytes of formula text.")
-    if len(dose_volume_ml) > 25:
-        raise ToolError("Supply a dose volume of at most 25 characters.")
-    preparer = Path(__file__).resolve().with_name("prepare-input.mjs")
-    payload = {
-        "contents": contents, "inputBasis": input_basis, "doseVolume": dose_volume_ml,
-        "maxRows": MAX_INGREDIENTS + 1, "maxBytes": MAX_UPLOAD_BYTES,
-    }
+    return _prepare_formula_input(contents, input_basis, dose_volume_ml, input_format="text")
+
+
+def _checked_xlsx(contents_base64: str) -> str:
+    if len(contents_base64) > 4 * ((MAX_XLSX_BYTES + 2) // 3):
+        raise ToolError("Supply an XLSX workbook of at most 2 MiB.")
     try:
-        process = subprocess.run(
-            ["node", str(preparer)], input=json.dumps(payload), encoding="utf-8",
-            capture_output=True, check=True, timeout=20,
-        )
-        result = json.loads(process.stdout)
-    except FileNotFoundError as error:
-        raise ToolError("Formula preparation needs Node.js 22 or later on the MCP server PATH.") from error
-    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
-        raise ToolError("The local formula parser could not prepare the input.") from error
-    if "error" in result:
-        raise ToolError(result["error"])
-    return result
+        contents = b64decode(contents_base64, validate=True)
+    except (Base64Error, ValueError) as error:
+        raise ToolError("Supply the XLSX file bytes as base64.") from error
+    if len(contents) > MAX_XLSX_BYTES:
+        raise ToolError("Supply an XLSX workbook of at most 2 MiB.")
+
+    buffer = BytesIO()
+    try:
+        with ZipFile(BytesIO(contents)) as workbook:
+            entries = workbook.infolist()
+            if len(entries) > MAX_XLSX_ENTRIES or sum(item.file_size for item in entries) > MAX_XLSX_INFLATED_BYTES:
+                raise ToolError("The XLSX workbook expands beyond the local parser's limits.")
+            names = {item.filename for item in entries}
+            if "[Content_Types].xml" not in names or len(names) != len(entries):
+                raise ToolError("Supply a valid XLSX workbook with unique archive entries.")
+            # Repack only bytes read under the limits so both ZIP readers see the
+            # same entry sizes and compression metadata.
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED, compresslevel=1) as checked:
+                for item in entries:
+                    path = PurePosixPath(item.filename)
+                    if (
+                        path.is_absolute() or ".." in path.parts or "\\" in item.filename
+                        or item.flag_bits & 1 or item.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                    ):
+                        raise ToolError("Use an ordinary, unencrypted XLSX workbook.")
+                    if not item.is_dir():
+                        checked.writestr(item.filename, workbook.read(item))
+    except (BadZipFile, OSError, EOFError, ZipCompressionError) as error:
+        raise ToolError("The XLSX archive could not be read.") from error
+    return b64encode(buffer.getvalue()).decode("ascii")
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_prepare_xlsx(
+    contents_base64: str,
+    input_basis: Literal["dose", "batch"] = "dose",
+    dose_volume_ml: str = "15",
+) -> dict[str, object]:
+    """Prepare the first worksheet of a caller-supplied XLSX workbook for review.
+
+    Supply file bytes as base64, up to 2 MiB before encoding. Returns draft TSV,
+    original worksheet row coordinates, and any rows that need correction.
+    """
+    checked = _checked_xlsx(contents_base64)
+    return _prepare_formula_input(checked, input_basis, dose_volume_ml, input_format="xlsx")
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)
