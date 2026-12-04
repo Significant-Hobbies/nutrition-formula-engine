@@ -8,6 +8,58 @@ from mcp import Client, StdioServerParameters
 
 
 class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_printable_draft_label_preserves_unknowns_and_escapes_text(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        contents = (
+            "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\n"
+            "Reviewed sugar\t30\tg\nWater\t60\tg\n<Unknown grain>\t10\tg\n"
+        )
+        args = {
+            "contents": contents,
+            "serving_size": "20",
+            "product_name": "Fixture <img src=x>",
+            "product_details": {
+                "category": "food", "description": "<script>unsafe</script>", "barcode": "4006381333931",
+            },
+            "accepted_aliases": [{"alias": "Reviewed sugar", "material_id": "granulated_sugar"}],
+            "confirmed_rows": [{"row_number": 2, "material_id": "granulated_sugar"}],
+        }
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            from_serving = await client.call_tool("formula_export_draft_label", args)
+            self.assertFalse(from_serving.is_error, from_serving.content)
+            payload = from_serving.structured_content
+            self.assertEqual(payload["file_name"], "draft-nutrition-label.html")
+            self.assertEqual(payload["media_type"], "text/html")
+            self.assertEqual(payload["product_name"], "Fixture <img src=x>")
+            html = payload["html"]
+            for fragment in [
+                "Per serving (20 g)", "≥23.22 kcal", "≥1.16%", "&lt;Unknown grain&gt;",
+                "supplier identification is required", "known contribution",
+                "% RDA 10–12 years", "To be confirmed", 'aria-label="EAN-13 4006381333931"',
+                "Fixture &lt;img src=x&gt;", "&lt;script&gt;unsafe&lt;/script&gt;",
+            ]:
+                self.assertIn(fragment, html)
+            self.assertNotIn("<script>", html)
+            self.assertNotIn("<img", html)
+
+            per_100 = await client.call_tool("formula_export_draft_label", {**args, "amount_basis": "100"})
+            self.assertFalse(per_100.is_error, per_100.content)
+            self.assertIn("≥116.1 kcal", per_100.structured_content["html"])
+            self.assertIn("≥1.16%", per_100.structured_content["html"])
+            self.assertIn("Per 100 g", per_100.structured_content["html"])
+            self.assertEqual(per_100.structured_content["report_fingerprint"], payload["report_fingerprint"])
+
+            for invalid_args, message in [
+                ({"serving_size": "0"}, "greater than zero"),
+                ({"product_details": {"category": "constructor"}}, "Product category"),
+                ({"confirmed_rows": [{"row_number": 4, "material_id": "granulated_sugar"}]}, "exact material ID"),
+                ({"assumption_estimate": True}, "finished liquid volume"),
+            ]:
+                with self.subTest(message=message):
+                    invalid = await client.call_tool("formula_export_draft_label", {**args, **invalid_args})
+                    self.assertTrue(invalid.is_error)
+                    self.assertIn(message, invalid.content[0].text)
+
     async def test_reviewed_upload_reports_unresolved_and_confirmed_ingredients(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         contents = (
@@ -99,6 +151,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     "formula_search_ingredients", "formula_get_ingredient_reference",
                     "formula_calculate_food_composition", "formula_analyze_reviewed_tsv",
                     "formula_compare_reviewed_tsv",
+                    "formula_export_draft_label",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
                 })
 

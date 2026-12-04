@@ -193,6 +193,21 @@ export function pendingIdentityRows(result, confirmedIdentities = new Set()) {
     .filter((row) => row.unresolved || (row.needs_review && !confirmedIdentities.has(identityReviewKey(row))));
 }
 
+export function labelPrintReview(result, label, confirmedIdentities) {
+  const pending = pendingIdentityRows(result, confirmedIdentities).length;
+  return [
+    result.assumption_scenario?.active ? "Estimated macros assume water and pure ingredients without nutritive carriers; ≈0 is assumed, not measured. Active forms and assays require confirmation." : "Composition totals and ingredient grades require supplier confirmation.",
+    pending ? `${pending} ingredient interpretations are provisional; supplier identification is required.` : "",
+    label.unavailableSummary,
+    label.additiveIssues.length ? `Supplier identity / permitted use to confirm: ${label.additiveIssues.map((issue) => issue.ingredient).join(", ")}. Full details are in the ingredient review.` : "",
+    result.label_draft_note || (result.formula_rows.some((row) => row.material_id === "iodine_potassium_iodide_declared")
+      ? "Vitamin C, B3, B2, B1, B6 and B12 are assumed declared active amounts; zinc and iodine are elemental amounts, not salt weights. B5 is the theoretical equivalent of pure D-panthenol. Sugar is assumed pure sucrose at 4 kcal/g; sodium includes the B2 sodium counterion. Confirm assays and actual ingredient weights; ingredient order is provisional."
+      : result.formula_rows.some((row) => ["iron_fac_declared", "zinc_sulphate_declared"].includes(row.material_id))
+      ? "Iron and zinc are treated as declared elemental amounts, not salt weights; confirm that basis, salt assay and actual salt weights. Macro estimates exclude unreported citrate energy; ingredient order is provisional." : ""),
+    label.productDetails.missing.length ? `Incomplete product declarations: ${label.productDetails.missing.length}. Fields marked “To be confirmed” must be completed before final artwork.` : "Category-specific declarations, additive use permissions and artwork require review.",
+  ].filter(Boolean).join(" ");
+}
+
 export function buildNutritionLabel(result, options = {}) {
   const confirmedIdentities = options.confirmedIdentities || new Set();
   const formulaRows = (result.formula_rows || []).slice(1);
