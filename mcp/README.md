@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes twelve tools backed by the same
+This local stdio server exposes thirteen tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -68,6 +68,12 @@ opens one exact saved report, including its input and report fingerprints,
 engine version, reported values, reviewed decisions, and source links.
 Both tools read the public online workspace. Device-local formulas, editing,
 external provider lookups, and ingredient writes remain in the application.
+
+Use `formula_export_session_audit` to export this Codex connection's activity
+as JSON. The log holds up to 500 recent events in memory for the current
+local session. It includes tool names, outcomes, and timing. Formula inputs,
+file paths, and tool results stay out of the log. Reconnecting starts a new
+session.
 
 Use Python 3.12 or newer and uv. Configure the MCP client with `uv` as the
 command and these arguments:
