@@ -52,7 +52,7 @@ h1{font-size:20px}h2{font-size:14px}
 .panels{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);gap:12px}
 table{width:100%;border-collapse:collapse;font-size:11px}
 th,td{padding:3px;border-bottom:1px solid #999;text-align:right;vertical-align:top}
-th:first-child{text-align:left}small{display:block;font-weight:normal}
+th:first-child{text-align:left}thead th:first-child{width:24%}small{display:block;font-weight:normal}
 .group th{border-top:1px solid #171717;background:#ececec}
 .notes{font-size:10px}dl{margin-top:8px}dl div{display:flex;gap:6px}dt{font-weight:bold}dd{margin:0}
 tr,svg{break-inside:avoid}
