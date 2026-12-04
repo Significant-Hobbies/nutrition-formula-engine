@@ -75,6 +75,19 @@ local session. It includes tool names, outcomes, and timing. Formula inputs,
 file paths, and tool results stay out of the log. Reconnecting starts a new
 session.
 
+To offer public saving and restoration, set
+`FORMULA_ENABLE_PUBLIC_WORKSPACE_WRITES=1` in the local client configuration.
+Use a client that presents MCP form confirmations. The save tool can create
+a workspace or append to one created during the same connection. To allow
+changes to an existing workspace, add its exact UUID to the comma-separated
+`FORMULA_PUBLIC_WORKSPACE_IDS` list.
+
+`formula_save_public_version` publishes reviewed TSV and any supplied
+source evidence. `formula_restore_public_version` creates a fresh version
+from a saved one. Both request confirmation for the exact change. Appends
+and restores require the current version number. Check Recent Formulas
+before retrying an unconfirmed result.
+
 Use Python 3.12 or newer and uv. Configure the MCP client with `uv` as the
 command and these arguments:
 
