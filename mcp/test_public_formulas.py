@@ -56,6 +56,30 @@ class PublicFormulaTests(unittest.TestCase):
                 source.get_public_formula(FORMULA, True)
             fetch.assert_not_called()
 
+    def test_saved_ingredient_pages_retain_versions_aliases_and_sources(self):
+        profile = {
+            "id": "water", "version": "exact-version", "name": "Water", "kind": "food",
+            "status": "active", "aliases": ["Water", "Aqua"],
+            "source": {"kind": "reference_database", "reference": "Original source"},
+        }
+        with patch.object(source, "_fetch_public_json", return_value={
+            "profiles": [{**profile, "internal_field": "strip"}, {**profile, "id": "other"}],
+        }) as fetch:
+            page = source.list_public_ingredients(1, 0)
+            fetch.assert_called_once_with("/api/ingredients")
+            self.assertEqual(page["profiles"], [profile])
+            self.assertEqual(page["total"], 2)
+            self.assertEqual(page["next_offset"], 1)
+            self.assertIsNone(source.list_public_ingredients(1, 1)["next_offset"])
+
+        with patch.object(source, "_fetch_public_json", return_value={"profiles": [{**profile, "aliases": "Water"}]}):
+            with self.assertRaisesRegex(ToolError, "invalid saved profile"):
+                source.list_public_ingredients(1, 0)
+        with patch.object(source, "_fetch_public_json") as fetch:
+            with self.assertRaises(ToolError):
+                source.list_public_ingredients(1, -1)
+            fetch.assert_not_called()
+
     def test_fetch_is_anonymous_get_and_rejects_redirects_and_overlong_bodies(self):
         class Response(BytesIO):
             status = 200

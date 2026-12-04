@@ -21,7 +21,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 
 from label_pdf import LabelPDFError, print_label_pdf
-from public_formulas import get_public_formula, list_public_formulas
+from public_formulas import get_public_formula, list_public_formulas, list_public_ingredients
 from session_audit import FormulaSessionAudit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -587,6 +587,12 @@ def formula_list_public_workspaces(limit: int = 20, offset: int = 0) -> dict[str
 def formula_get_public_workspace(formula_id: str, version: int | None = None) -> dict[str, object]:
     """Read one public formula's version history or open one exact saved report by version."""
     return get_public_formula(formula_id, version)
+
+
+@mcp.tool(annotations=PUBLIC_READ, structured_output=True)
+def formula_list_shared_ingredients(limit: int = 20, offset: int = 0) -> dict[str, object]:
+    """Browse active ingredients in the public shared library, with aliases, exact versions and sources."""
+    return list_public_ingredients(limit, offset)
 
 
 async def run_stdio() -> None:

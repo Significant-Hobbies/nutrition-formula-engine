@@ -11,6 +11,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 ORIGIN = "https://formula.significanthobbies.com"
 COLLECTION = "/api/formulas"
+INGREDIENT_LIBRARY = "/api/ingredients"
 MAX_RESPONSE_BYTES = 2_000_000
 FORMULA_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 WORKSPACE_FIELDS = ("formula_id", "product_name", "file_name", "created_at", "current_version")
@@ -19,6 +20,10 @@ VERSION_FIELDS = (
     "input_fingerprint", "report_fingerprint", "delta",
 )
 REPORT_FIELDS = ("normalized_input", "decisions", "profile_references", "report")
+INGREDIENT_FIELDS = (
+    "id", "version", "name", "kind", "aliases", "status", "accepted_at",
+    "supersedes_version", "profile_fingerprint", "source",
+)
 
 
 class RejectRedirects(HTTPRedirectHandler):
@@ -121,4 +126,29 @@ def get_public_formula(formula_id: str, version: int | None) -> dict:
         **result,
         **_project(record, ("created_at", "current_version")),
         "versions": [_project(item, VERSION_FIELDS) for item in versions],
+    }
+
+
+def list_public_ingredients(limit: int, offset: int) -> dict:
+    if type(limit) is not int or not 1 <= limit <= 50 or type(offset) is not int or offset < 0:
+        raise ToolError("Use a limit from 1 to 50 and a nonnegative offset.")
+    profiles = _fetch_public_json(INGREDIENT_LIBRARY).get("profiles")
+    if not isinstance(profiles, list) or any(
+        not isinstance(record, dict)
+        or not all(isinstance(record.get(key), str) and record[key] for key in ("id", "version", "name"))
+        or record.get("status") != "active"
+        or record.get("kind") not in ("food", "chemical")
+        or not isinstance(record.get("aliases"), list)
+        or not all(isinstance(alias, str) for alias in record["aliases"])
+        or not isinstance(record.get("source"), dict)
+        for record in profiles
+    ):
+        raise ToolError("The shared ingredient library returned an invalid saved profile.")
+
+    return {
+        "source": ORIGIN + INGREDIENT_LIBRARY,
+        "page": ORIGIN + "/#ingredient-library",
+        "profiles": [_project(record, INGREDIENT_FIELDS) for record in profiles[offset:offset + limit]],
+        "total": len(profiles),
+        "next_offset": offset + limit if offset + limit < len(profiles) else None,
     }
