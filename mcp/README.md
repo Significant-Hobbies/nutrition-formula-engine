@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes eight tools backed by the same
+This local stdio server exposes nine tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -38,6 +38,11 @@ retain unresolved ingredients and lower bounds. Optional product details use
 the [label editor field names](../public/label-details.js). Confirm label rows
 with their one-based `formula_rows` positions and exact material IDs from the
 analysis tool. This export uses Node.js 22 or newer on the server's PATH.
+
+Use `formula_export_sender_checklist` to prepare the application's supplier
+checklist from reviewed TSV. It returns plain text and structured readiness
+and includes missing assays, composition, finished yield and declarations.
+Leave the serving size blank if it still needs confirmation.
 
 Use `formula_list_public_workspaces` to browse the public records from
 Recent Formulas. `formula_get_public_workspace` lists recorded versions or

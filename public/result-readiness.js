@@ -117,13 +117,18 @@ export function buildResultReadiness(result, options = {}) {
   };
 }
 
-export function senderChecklist(readiness, productName) {
-  return [`Information needed for ${productName || "this formula"}`, "", readiness.title, readiness.summary, "",
+export function senderChecklist(readiness, productName, label = null) {
+  const checklist = [`Information needed for ${productName || "this formula"}`, "", readiness.title, readiness.summary, "",
     ...readiness.assumptions.flatMap((assumption) => [`Working assumption: ${assumption}`]), "",
     "Please provide supplier specifications/CoAs with amounts, units and the composition basis (per 100 g, per 100 mL or active assay). Distinguish confirmed zeros from unmeasured or unreported nutrients.", "",
     ...readiness.requests.flatMap((request, index) => [`${index + 1}. ${request.item}`, request.needed,
       ...(request.affects.length ? [`Needed for: ${request.affects.length > 10 ? "complete macros and other screened nutrient totals" : request.affects.join(", ")}.`] : []), ""]),
-    "Calculated values are theoretical contributions; this draft is not a laboratory assay or regulatory approval.", ""].join("\n");
+    "Calculated values are theoretical contributions; this draft is not a laboratory assay or regulatory approval.", ""];
+  if (label) checklist.push("ADDITIVE IDENTITY / SUITABILITY",
+    ...label.additiveIssues.map((issue) => `- ${issue.ingredient}: ${issue.needed}`),
+    "", "PRODUCT DECLARATIONS TO COMPLETE",
+    ...label.productDetails.missing.map((item) => `- ${item}`), "", label.productDetails.note);
+  return checklist.join("\n");
 }
 
 export function readinessMarkdown(readiness, productName) {

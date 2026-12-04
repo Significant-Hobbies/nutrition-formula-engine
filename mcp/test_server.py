@@ -102,6 +102,36 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
             if os.name != "nt":
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    async def test_sender_checklist_uses_existing_readiness_and_label_requests(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        args = {
+            "contents": (
+                "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\n"
+                "Granulated sugar\t30\tg\nWater\t60\tg\nUnknown grain\t10\tg\n"
+            ),
+            "product_name": "Checklist fixture",
+        }
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            checklist = await client.call_tool("formula_export_sender_checklist", args)
+            self.assertFalse(checklist.is_error, checklist.content)
+            result = checklist.structured_content
+            self.assertEqual(result["file_name"], "sender-information-needed.txt")
+            self.assertEqual(result["media_type"], "text/plain")
+            self.assertTrue(result["readiness"]["partial"])
+            requests = {row["item"] for row in result["readiness"]["requests"]}
+            self.assertTrue({"Unknown grain", "Serving size", "Finished yield and processing"} <= requests)
+            for value in ("Checklist fixture", "ADDITIVE IDENTITY / SUITABILITY",
+                          "PRODUCT DECLARATIONS TO COMPLETE", "unmeasured or unreported"):
+                self.assertIn(value, result["checklist"])
+
+            complete = await client.call_tool("formula_export_sender_checklist", {
+                **args, "serving_size": "20", "product_details": {"storage": "Keep cool"},
+            })
+            self.assertFalse(complete.is_error, complete.content)
+            self.assertEqual(complete.structured_content["report_fingerprint"], result["report_fingerprint"])
+            self.assertNotIn("Serving size", {row["item"] for row in complete.structured_content["readiness"]["requests"]})
+            self.assertNotIn("- Storage", complete.structured_content["checklist"])
+
     async def test_reviewed_upload_reports_unresolved_and_confirmed_ingredients(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         contents = (
@@ -193,7 +223,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     "formula_search_ingredients", "formula_get_ingredient_reference",
                     "formula_calculate_food_composition", "formula_analyze_reviewed_tsv",
                     "formula_compare_reviewed_tsv",
-                    "formula_export_draft_label",
+                    "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
                 })
 
