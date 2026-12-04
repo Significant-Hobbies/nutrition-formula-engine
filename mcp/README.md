@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes seven read-only tools backed by the same
+This local stdio server exposes eight read-only tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -26,6 +26,15 @@ confirmed aliases. It returns changed components, coverage and report
 fingerprints. Compare drafts on the same measurement basis. An unresolved
 ingredient can leave a lower bound visible. The numerical change is omitted
 when either side is partial.
+
+Use `formula_export_draft_label` to turn reviewed TSV and a serving size into a
+printable HTML draft. Save its `html` as `draft-nutrition-label.html`, open it
+locally, and use the browser's Print or Save as PDF command. Choose `serving` or
+`100` for the amount column. Both use per-serving reference percentages and
+retain unresolved ingredients and lower bounds. Optional product details use
+the [label editor field names](../public/label-details.js). Confirm label rows
+with their one-based `formula_rows` positions and exact material IDs from the
+analysis tool. This export uses Node.js 22 or newer on the server's PATH.
 
 Use `formula_list_public_workspaces` to browse the public records from
 Recent Formulas. `formula_get_public_workspace` lists recorded versions or

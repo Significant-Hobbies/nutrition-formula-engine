@@ -2,7 +2,7 @@ import { inputProvenance, sourceLabel as inputSourceLabel, sourceMarkdown } from
 import { lineReviewPanel } from "./line-review.js";
 import { normalizeText, rowsToTsv, normalizeUnit, hasExplicitBatchSource } from "./input-normalizer.js";
 import { createAuditLog, sha256 } from "./audit-log.js";
-import { buildNutritionLabel, identityReviewKey, multiplyDivideDecimal, pendingIdentityRows } from "./nutrition-label.js";
+import { buildNutritionLabel, identityReviewKey, labelPrintReview, multiplyDivideDecimal, pendingIdentityRows } from "./nutrition-label.js";
 import { buildResultReadiness, componentEvidence, readinessMarkdown, senderChecklist } from "./result-readiness.js";
 import { buildAssumptionScenario, scenarioEligibility, scenarioAssumptions } from "./assumption-scenario.js";
 import { LABEL_DETAIL_FIELDS } from "./label-details.js";
@@ -1090,7 +1090,6 @@ function renderNutritionLabel() {
   const active = displayedResult();
   renderComponents(active.present_components, active.basis_label);
   const labelStatus = document.querySelector("#label-status");
-  const pending = pendingIdentityRows(latestResult, confirmedIdentities);
   const preview = document.querySelector("#nutrition-label");
   const printButton = document.querySelector("#print-label");
   const readiness = renderReadiness();
@@ -1190,17 +1189,7 @@ function renderNutritionLabel() {
       additiveReview.append(item);
     }
     document.querySelector("#label-ins-reference").href = label.additiveReference.url;
-    document.querySelector("#label-print-review").textContent = [
-      readiness.scenario ? "Estimated macros assume water and pure ingredients without nutritive carriers; ≈0 is assumed, not measured. Active forms and assays require confirmation." : "Composition totals and ingredient grades require supplier confirmation.",
-      pending.length ? `${pending.length} ingredient interpretations are provisional; supplier identification is required.` : "",
-      label.unavailableSummary,
-      label.additiveIssues.length ? `Supplier identity / permitted use to confirm: ${label.additiveIssues.map((issue) => issue.ingredient).join(", ")}. Full details are in the ingredient review.` : "",
-      active.label_draft_note || (active.formula_rows.some((row) => row.material_id === "iodine_potassium_iodide_declared")
-        ? "Vitamin C, B3, B2, B1, B6 and B12 are assumed declared active amounts; zinc and iodine are elemental amounts, not salt weights. B5 is the theoretical equivalent of pure D-panthenol. Sugar is assumed pure sucrose at 4 kcal/g; sodium includes the B2 sodium counterion. Confirm assays and actual ingredient weights; ingredient order is provisional."
-        : active.formula_rows.some((row) => ["iron_fac_declared", "zinc_sulphate_declared"].includes(row.material_id))
-        ? "Iron and zinc are treated as declared elemental amounts, not salt weights; confirm that basis, salt assay and actual salt weights. Macro estimates exclude unreported citrate energy; ingredient order is provisional." : ""),
-      details.missing.length ? `Incomplete product declarations: ${details.missing.length}. Fields marked “To be confirmed” must be completed before final artwork.` : "Category-specific declarations, additive use permissions and artwork require review.",
-    ].filter(Boolean).join(" ");
+    document.querySelector("#label-print-review").textContent = labelPrintReview(active, label, confirmedIdentities);
 
     const servingsRow = document.querySelector("#label-preview-servings-row");
     servingsRow.hidden = !label.servingsPerPack;

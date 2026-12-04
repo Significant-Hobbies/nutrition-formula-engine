@@ -6,7 +6,7 @@ import { createCalculationRequests } from "../public/calculation-request.js";
 import { appendSessionVersion } from "../public/version-history.js";
 import { normalizeText, rowsToTsv, normalizeUnit } from "../public/input-normalizer.js";
 import { buildInputOnlyResult, defaultIdentityRows, validateReviewedRows, validateCalculationSource } from "../public/draft-result.js";
-import { buildNutritionLabel, identityReviewKey, pendingIdentityRows, multiplyDivideDecimal } from "../public/nutrition-label.js";
+import { buildNutritionLabel, identityReviewKey, labelPrintReview, pendingIdentityRows, multiplyDivideDecimal } from "../public/nutrition-label.js";
 import { buildAssumptionScenario, scenarioEligibility, scenarioAssumptions } from "../public/assumption-scenario.js";
 import { buildResultReadiness, componentEvidence } from "../public/result-readiness.js";
 import { sourceLabel as inputSourceLabel, inputProvenance } from "../public/input-provenance.js";
@@ -44,7 +44,7 @@ function fixture(fetchImpl = async () => { throw new Error("offline"); }) {
   const node = (selector) => { if (!nodes.has(selector)) nodes.set(selector, element()); return nodes.get(selector); };
   const context = vm.createContext({
     document: { querySelector: node, createElement: element, createElementNS: element, createTextNode: (text) => ({ textContent: text }) },
-    buildNutritionLabel, identityReviewKey, pendingIdentityRows, multiplyDivideDecimal,
+    buildNutritionLabel, identityReviewKey, labelPrintReview, pendingIdentityRows, multiplyDivideDecimal,
     buildAssumptionScenario, scenarioEligibility, scenarioAssumptions, buildResultReadiness, componentEvidence,
     defaultIdentityRows, inputSourceLabel, LABEL_DETAIL_FIELDS,
     latestResult: null, currentRows: [], currentInputBasis: "dose", savedLabelReview: null,

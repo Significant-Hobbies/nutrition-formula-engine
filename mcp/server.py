@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from decimal import Decimal, DecimalException, Subnormal, localcontext
 from pathlib import Path
@@ -31,6 +32,7 @@ mcp = MCPServer(
         "source and assumptions. Calculate food composition using exact USDA material IDs "
         "or the checked-in water reference. Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
+        "Export reviewed TSV as a printable draft using the same label calculations. "
         "Public workspace reads use the deployed formula catalogue and its recorded report versions."
     ),
 )
@@ -89,6 +91,11 @@ class ReviewedFormula(TypedDict):
     accepted_aliases: NotRequired[list[ReviewedIngredientAlias]]
 
 
+class ConfirmedFormulaRow(TypedDict):
+    row_number: int
+    material_id: str
+
+
 @mcp.tool(annotations=READ_ONLY, structured_output=True)
 def formula_analyze_reviewed_tsv(
     contents: str,
@@ -116,6 +123,85 @@ def formula_analyze_reviewed_tsv(
         raise ToolError(str(error)) from error
     except DecimalException as error:
         raise ToolError("A quantity exceeds the supported decimal range.") from error
+
+
+def _label_quantity(value: str, field: str) -> str:
+    trimmed = value.strip()
+    if len(trimmed) > 25 or not re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", trimmed):
+        raise ToolError(f"{field} must be a positive decimal string of up to 25 characters.")
+    if Decimal(trimmed) <= 0:
+        raise ToolError(f"{field} must be greater than zero.")
+    return trimmed
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_export_draft_label(
+    contents: str,
+    serving_size: str,
+    file_name: str = "reviewed-formula.tsv",
+    amount_basis: Literal["serving", "100"] = "serving",
+    product_name: str = "",
+    servings_per_pack: str = "",
+    product_details: dict[str, str] | None = None,
+    water_base: bool = False,
+    assumption_estimate: bool = False,
+    accepted_aliases: list[ReviewedIngredientAlias] | None = None,
+    confirmed_rows: list[ConfirmedFormulaRow] | None = None,
+) -> dict[str, object]:
+    """Export a self-contained printable HTML draft from reviewed formula TSV.
+
+    Serving size uses the formula's g or mL basis. The amount column can show
+    per serving or per 100 g/mL; reference percentages always use the serving.
+    Supply optional operator-approved product facts using the label editor's
+    field names. Confirmed rows refer to the one-based formula_rows positions
+    returned by formula_analyze_reviewed_tsv, with the exact selected material
+    IDs. An assumption estimate requires an eligible recipe and explicit water
+    base. Save the returned html with the suggested file name and open it to
+    print or save as PDF. No formula or label is uploaded or saved by this tool.
+    """
+    serving_size = _label_quantity(serving_size, "Serving size")
+    if servings_per_pack.strip():
+        servings_per_pack = _label_quantity(servings_per_pack, "Servings per pack")
+    details = product_details or {}
+    if len(product_name) > 150 or len(details) > 19 or any(
+        len(value) > 500 for value in details.values()
+    ):
+        raise ToolError("Use up to 150 characters for the name and 500 per product detail.")
+    if len(confirmed_rows or []) > 250:
+        raise ToolError("Confirm at most 250 formula rows.")
+    report = formula_analyze_reviewed_tsv(contents, file_name, accepted_aliases)
+    payload = {
+        "report": report,
+        "confirmations": confirmed_rows or [],
+        "options": {
+            "servingSize": serving_size,
+            "productName": product_name.strip(),
+            "servingsPerPack": servings_per_pack.strip(),
+            "productDetails": details,
+            "amountBasis": amount_basis,
+            "waterBase": water_base,
+            "assumptionEstimate": assumption_estimate,
+        },
+    }
+    renderer = Path(__file__).resolve().with_name("render-label.mjs")
+    try:
+        process = subprocess.run(
+            ["node", str(renderer)], input=json.dumps(payload), encoding="utf-8",
+            capture_output=True, check=True, timeout=20,
+        )
+        label = json.loads(process.stdout)
+    except FileNotFoundError as error:
+        raise ToolError("Draft label export needs Node.js 22 or later on the MCP server PATH.") from error
+    except (subprocess.SubprocessError, json.JSONDecodeError) as error:
+        raise ToolError("The local draft label renderer could not complete the export.") from error
+    if "error" in label:
+        raise ToolError(label["error"])
+    return {
+        **label,
+        "media_type": "text/html",
+        "file_name": "draft-nutrition-label.html",
+        "report_fingerprint": fingerprint(report),
+    }
 
 
 def _comparison_components(previous: dict, current: dict) -> list[dict[str, object]]:
