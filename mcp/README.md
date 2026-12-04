@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes eleven tools backed by the same
+This local stdio server exposes twelve tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -26,6 +26,11 @@ Use `formula_prepare_xlsx` with base64-encoded workbook bytes to prepare the
 first worksheet, including its row coordinates and original cells. The
 workbook may be up to 2 MiB before base64 encoding. The same dose and batch
 options apply. This tool uses the repository's locked Node dependencies.
+
+Use `formula_prepare_document` with base64-encoded PDF, PNG, JPEG, WebP,
+or BMP bytes. It returns draft rows, source page or line numbers, and OCR
+confidence where available. Up to eight PDF pages and 2 MiB of file bytes
+are accepted. Scans use the installed English OCR model locally.
 
 Use `formula_analyze_reviewed_tsv` for the full formula review and report.
 Supply the reviewed `Item`, `Quantity`, and `Unit` TSV with `FINISHED BATCH`

@@ -366,7 +366,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
-                    "formula_calculate_food_composition", "formula_prepare_text", "formula_prepare_xlsx",
+                    "formula_calculate_food_composition", "formula_prepare_text", "formula_prepare_xlsx", "formula_prepare_document",
                     "formula_analyze_reviewed_tsv",
                     "formula_compare_reviewed_tsv",
                     "formula_export_draft_label", "formula_export_sender_checklist",

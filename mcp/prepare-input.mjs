@@ -23,10 +23,19 @@ async function prepare({ contents, inputBasis, doseVolume, inputFormat, maxRows,
   }
   let extraction;
   try {
-    extraction = inputFormat === "xlsx"
-      ? normalizeMatrix(matrix, "XLSX spreadsheet", { ...options, worksheet: 1 })
-      : normalizeText(contents, "pasted text", options);
+    if (inputFormat === "pdf" || inputFormat === "image") {
+      const { prepareDocument } = await import("./prepare-document.mjs");
+      extraction = await prepareDocument(Buffer.from(contents, "base64"), inputFormat, options);
+    } else {
+      extraction = inputFormat === "xlsx"
+        ? normalizeMatrix(matrix, "XLSX spreadsheet", { ...options, worksheet: 1 })
+        : normalizeText(contents, "pasted text", options);
+    }
   } catch (error) {
+    if (error.code === "ERR_MODULE_NOT_FOUND") {
+      return { error: "Formula document preparation needs the repository's locked Node dependencies." };
+    }
+    if (error.name === "DocumentPreparationError") return { error: error.message };
     const recovered = error.recoveredRows ?? [];
     return {
       status: "needs_correction",

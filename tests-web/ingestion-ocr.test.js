@@ -98,7 +98,7 @@ test("failed worker cleanup cannot mask the initialization error or prevent retr
 
 function recognitionFixture(createWorker) {
   const context = vm.createContext({ createWorker, OEM: { LSTM_ONLY: 1 }, PSM: { SINGLE_BLOCK: 6 }, progressLabel: (message) => message.status, console });
-  const functions = source.slice(source.indexOf("function abortable("), source.indexOf("function pdfPageText("));
+  const functions = source.slice(source.indexOf("function abortable("), source.indexOf("async function renderPdfPage("));
   vm.runInContext(`let ocrWorkerPromise = null; let ocrProgress = () => {};\n${functions}`, context);
   return context;
 }
