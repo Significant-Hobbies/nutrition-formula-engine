@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from decimal import Decimal, DecimalException, Subnormal, localcontext
@@ -41,13 +44,14 @@ mcp = MCPServer(
         "or the checked-in water reference. Prepare pasted text, JSON, a worksheet, a PDF, or an image as draft rows for review. "
         "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
-        "Export reviewed TSV as a printable draft using the same label calculations. "
+        "Export reviewed TSV as a printable draft or the browser's Markdown and JSON reports. "
         "Public workspace reads use the deployed formula catalogue and its recorded report versions. "
         "Export the current local MCP session's tool activity as a privacy-preserving audit log."
     ),
 )
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 MAX_BINARY_INPUT_BYTES = 2 * 1024 * 1024
+MAX_REPORT_BYTES = 8_000_000
 MAX_XLSX_INFLATED_BYTES = 16 * 1024 * 1024
 MAX_XLSX_ENTRIES = 128
 PROFILE_FIELDS = (
@@ -237,12 +241,14 @@ def formula_analyze_reviewed_tsv(
     contents: str,
     file_name: str = "reviewed-formula.tsv",
     accepted_aliases: list[ReviewedIngredientAlias] | None = None,
+    input_provenance: dict | None = None,
 ) -> dict[str, object]:
     """Analyze reviewed Item, Quantity, Unit TSV with a FINISHED BATCH first row.
 
     Returns the web app's full composition report, formula rows and unresolved
     identities, sources, assumptions, ranges, calculation fingerprint, and Markdown.
     Caller-confirmed aliases select exact checked-in materials for this report.
+    Supply row-aligned input_provenance from a draft to retain its source evidence.
     """
     if not 1 <= len(file_name) <= 150:
         raise ToolError("Supply a TSV file name of 1 to 150 characters.")
@@ -254,7 +260,9 @@ def formula_analyze_reviewed_tsv(
                 raise ToolError("Confirmed aliases must reference exact local material IDs.")
         with localcontext(Emax=128, Emin=-128) as context:
             context.traps[Subnormal] = True
-            return analyze_formula_upload(contents, file_name, accepted_aliases=aliases)
+            return analyze_formula_upload(
+                contents, file_name, accepted_aliases=aliases, input_provenance=input_provenance,
+            )
     except FormulaUploadError as error:
         raise ToolError(str(error)) from error
     except DecimalException as error:
@@ -284,6 +292,8 @@ def _render_reviewed_output(
     servings_per_pack: str = "",
     amount_basis: str = "serving",
     output: str = "label",
+    input_basis: Literal["dose", "batch"] | None = None,
+    input_provenance: dict | None = None,
 ) -> tuple[dict, str]:
     details = product_details or {}
     if len(product_name) > 150 or len(details) > 19 or any(
@@ -292,7 +302,7 @@ def _render_reviewed_output(
         raise ToolError("Use up to 150 characters for the name and 500 per product detail.")
     if len(confirmed_rows or []) > 250:
         raise ToolError("Confirm at most 250 formula rows.")
-    report = formula_analyze_reviewed_tsv(contents, file_name, accepted_aliases)
+    report = formula_analyze_reviewed_tsv(contents, file_name, accepted_aliases, input_provenance)
     payload = {
         "report": report,
         "confirmations": confirmed_rows or [],
@@ -307,6 +317,9 @@ def _render_reviewed_output(
             "assumptionEstimate": assumption_estimate,
         },
     }
+    if input_basis is not None:
+        report["input_basis"] = input_basis
+        payload["options"]["inputBasis"] = input_basis
     renderer = Path(__file__).resolve().with_name("render-label.mjs")
     try:
         process = subprocess.run(
@@ -418,6 +431,73 @@ def formula_export_sender_checklist(
         "file_name": "sender-information-needed.txt",
         "report_fingerprint": report_fingerprint,
     }
+
+
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False,
+), structured_output=True)
+def formula_export_reviewed_report(
+    contents: str,
+    output_format: Literal["json", "markdown"] = "json",
+    file_name: str = "reviewed-formula.tsv",
+    input_basis: Literal["dose", "batch"] = "batch",
+    serving_size: str = "",
+    amount_basis: Literal["serving", "100"] = "serving",
+    product_name: str = "",
+    servings_per_pack: str = "",
+    product_details: dict[str, str] | None = None,
+    water_base: bool = False,
+    assumption_estimate: bool = False,
+    accepted_aliases: list[ReviewedIngredientAlias] | None = None,
+    confirmed_rows: list[ConfirmedFormulaRow] | None = None,
+    input_provenance: dict | None = None,
+) -> Annotated[CallToolResult, dict[str, object]]:
+    """Download a private local JSON or Markdown report with the browser's label and readiness.
+
+    Supply reviewed TSV, optional row-aligned source evidence, exact ingredient
+    confirmations, and the label editor's product details. Use an explicit
+    serving size when you have one. JSON retains the original calculation if an
+    eligible assumption estimate is requested. Outputs stay on this machine.
+    """
+    if serving_size.strip():
+        serving_size = _label_quantity(serving_size, "Serving size")
+    if servings_per_pack.strip():
+        servings_per_pack = _label_quantity(servings_per_pack, "Servings per pack")
+    rendered, report_fingerprint = _render_reviewed_output(
+        contents, file_name, accepted_aliases, confirmed_rows,
+        serving_size=serving_size, product_name=product_name, servings_per_pack=servings_per_pack,
+        product_details=product_details, amount_basis=amount_basis, water_base=water_base,
+        assumption_estimate=assumption_estimate, output=output_format, input_basis=input_basis,
+        input_provenance=input_provenance,
+    )
+    name = rendered["fileName"]
+    raw = rendered["contents"].encode("utf-8")
+    if not re.fullmatch(r"[a-z0-9-]*\.(json|md)", name) or not 0 < len(raw) <= MAX_REPORT_BYTES:
+        raise ToolError("The rendered report has an invalid filename or exceeds 8 MB.")
+    try:
+        directory = Path(tempfile.mkdtemp(prefix="formula-report-export-"))
+        file = directory / name
+        try:
+            with open(file, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
+                output.write(raw)
+        except OSError:
+            file.unlink(missing_ok=True)
+            directory.rmdir()
+            raise
+    except OSError as error:
+        raise ToolError("The private local report could not be written.") from error
+    media_type = rendered["mediaType"].split(";", 1)[0]
+    result = {
+        "uri": file.as_uri(), "file_name": name, "media_type": media_type, "bytes": len(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(), "report_fingerprint": report_fingerprint,
+    }
+    return CallToolResult(
+        content=[
+            TextContent(type="text", text=json.dumps(result)),
+            ResourceLink(type="resource_link", uri=result["uri"], name=name, mime_type=media_type, size=len(raw)),
+        ],
+        structured_content=result,
+    )
 
 
 def _comparison_components(previous: dict, current: dict) -> list[dict[str, object]]:

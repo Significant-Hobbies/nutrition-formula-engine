@@ -1,9 +1,10 @@
-import { inputProvenance, sourceLabel as inputSourceLabel, sourceMarkdown } from "./input-provenance.js";
+import { inputProvenance, sourceLabel as inputSourceLabel } from "./input-provenance.js";
 import { lineReviewPanel } from "./line-review.js";
 import { normalizeText, rowsToTsv, normalizeUnit, hasExplicitBatchSource } from "./input-normalizer.js";
 import { createAuditLog, sha256 } from "./audit-log.js";
 import { buildNutritionLabel, identityReviewKey, labelPrintReview, multiplyDivideDecimal, pendingIdentityRows } from "./nutrition-label.js";
-import { buildResultReadiness, componentEvidence, readinessMarkdown, senderChecklist } from "./result-readiness.js";
+import { buildResultReadiness, componentEvidence, senderChecklist } from "./result-readiness.js";
+import { buildReportDownload, buildReportSnapshot, reviewSignature, snapshotLabelReview } from "./report-download.js";
 import { buildAssumptionScenario, scenarioEligibility, scenarioAssumptions } from "./assumption-scenario.js";
 import { LABEL_DETAIL_FIELDS } from "./label-details.js";
 import { savedProduct, bestEstimateAliases } from "./saved-products.js";
@@ -107,14 +108,8 @@ function updateScenarioControl() {
   document.querySelector("#assumption-estimate-terms").hidden = !eligibility.allowed;
 }
 
-function reviewSignature(result) {
-  return JSON.stringify([result.basis_label, result.label_batch_quantity,
-    result.calculation?.nutrition_catalog_fingerprint, result.formula_rows.map(identityReviewKey)]);
-}
-
 function labelReviewSnapshot() {
-  if (!latestResult) return null;
-  return { signature: reviewSignature(latestResult), ...labelReviewOptions(), confirmedIdentities: [...confirmedIdentities] };
+  return latestResult ? snapshotLabelReview(latestResult, labelReviewOptions()) : null;
 }
 
 function restoreLabelReview(result) {
@@ -1553,75 +1548,28 @@ calculateButton.addEventListener("click", async () => {
   }
 });
 
-function currentOutputSnapshot() {
-  const options = labelReviewOptions();
-  const active = displayedResult();
-  const exportResult = structuredClone(active);
-  exportResult.readiness = buildResultReadiness(active, options);
-  exportResult.label_review = labelReviewSnapshot();
-  try { exportResult.label = buildNutritionLabel(active, options); }
-  catch { exportResult.label = null; }
-  delete exportResult.markdown;
-  if (active.assumption_scenario?.active) {
-    exportResult.source_result = structuredClone(latestResult);
-    delete exportResult.source_result.markdown;
-  }
-  return exportResult;
-}
-
-function currentOutputMarkdown(snapshot) {
-  const label = snapshot.label;
-  const basis = snapshot.label_review.amountBasis === "serving" ? "perServing" : "perBasis";
-  const lines = [`# ${label?.productName || snapshot.product_name}`, "",
-    readinessMarkdown(snapshot.readiness, snapshot.product_name), "", "## Output assumptions", "",
-    ...(snapshot.report_assumptions || []).map((assumption) => `- ${assumption}`), ""];
-  if (label) {
-    lines.push(`## ${label.inputOnly ? "Input-only ingredient sheet" : "Nutrition label"} — ${basis === "perServing" ? label.servingLabel : label.basisLabel}`, "",
-      label.inputOnly ? "Original ingredient quantities and units are shown as supplied. Nutrient totals and RDA have not been calculated."
-        : `RDA percentages use the ${label.servingSize} ${label.servingUnit} dose. Men/women: moderate work; child reference: boys aged 10–12. B5 uses adequate intake (AI).`, "",
-      `| ${label.inputOnly ? "Ingredient" : "Nutrient"} | Amount | Men | Women | Boys 10–12 |`, "|---|---:|---:|---:|---:|");
-    for (const group of label.groups) {
-      lines.push(`| **${group.name}** | | | | |`);
-      for (const nutrient of group.nutrients) lines.push(`| ${nutrient.name}${nutrient.sourceLabel ? ` (${nutrient.sourceLabel})` : ""} | ${nutrient[basis]} ${nutrient.unit} | ${nutrient.rda.men} | ${nutrient.rda.women} | ${nutrient.rda.children} |`);
-    }
-    if (label.unavailableSummary) lines.push("", label.unavailableSummary);
-    lines.push("", "## Ingredient statement", "", label.ingredients.join(", "), "");
-    lines.push("## Ingredient INS status", "", "| Ingredient | INS status |", "|---|---|",
-      ...label.ingredientDetails.map((item) => `| ${item.name} | ${item.insStatusLabel} |`), "");
-    lines.push("## Product declarations", "", `Category: ${label.productDetails.category}. Dietary status: ${label.productDetails.dietary}.`, "",
-      ...label.productDetails.sections.map((section) => `**${section.title}:** ${section.text}`), "",
-      ...label.productDetails.pack.map((item) => `**${item.title}:** ${item.text}`), "",
-      `**Barcode:** ${label.productDetails.barcode.valid ? label.productDetails.barcode.digits : label.productDetails.barcode.issue}`, "",
-      label.productDetails.categoryDeclaration, label.productDetails.note, "",
-      "## Additive identity review", "", ...label.additiveIssues.map((issue) => `- ${issue.ingredient}: ${issue.needed}`), "",
-      `[${label.additiveReference.title}](${label.additiveReference.url})`, label.additiveReference.scope, "");
-  } else lines.push("Serving details are invalid or missing; specify the dose before finalizing per-serving output.", "");
-  if (snapshot.assumption_scenario?.active) lines.push("Original source results are retained separately in the JSON download. Assumed zero macros are not measured zeros.", "");
-  lines.push(sourceMarkdown(snapshot.formula_rows, snapshot.input_provenance?.unparsed_rows));
-  return lines.join("\n");
+function downloadReport(format) {
+  const { contents, mediaType, fileName } = buildReportDownload(latestResult, labelReviewOptions(), format);
+  downloadBlob(new Blob([contents], { type: mediaType }), fileName);
 }
 
 document.querySelector("#download-report").addEventListener("click", () => {
   if (!latestResult) return;
   try { window.appHealth?.track('report_downloaded'); } catch { /* Download remains available without telemetry. */ }
   recordAudit("report_downloaded", { format: "markdown" });
-  const snapshot = currentOutputSnapshot();
-  const blob = new Blob([currentOutputMarkdown(snapshot)], { type: "text/markdown;charset=utf-8" });
-  downloadBlob(blob, `${latestResult.product_name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-report.md`);
+  downloadReport("markdown");
 });
 
 document.querySelector("#download-json").addEventListener("click", () => {
   if (!latestResult) return;
   recordAudit("report_downloaded", { format: "json" });
-  const exportResult = currentOutputSnapshot();
-  const blob = new Blob([`${JSON.stringify(exportResult, null, 2)}\n`], { type: "application/json;charset=utf-8" });
-  downloadBlob(blob, `${latestResult.product_name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.json`);
+  downloadReport("json");
 });
 
 document.querySelector("#download-requests").addEventListener("click", () => {
   if (!latestResult) return;
   const readiness = buildResultReadiness(displayedResult(), labelReviewOptions());
-  const label = currentOutputSnapshot().label;
+  const label = buildReportSnapshot(latestResult, labelReviewOptions()).label;
   const productName = document.querySelector("#label-product-name").value || latestResult.product_name;
   downloadBlob(new Blob([senderChecklist(readiness, productName, label)], { type: "text/plain;charset=utf-8" }), "sender-information-needed.txt");
   recordAudit("sender_checklist_downloaded", { request_count: readiness.requests.length });
