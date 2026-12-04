@@ -1,12 +1,31 @@
 import { readFileSync } from "node:fs";
-import { hasExplicitBatchSource, normalizeText, rowsToTsv } from "../public/input-normalizer.js";
+import { hasExplicitBatchSource, normalizeMatrix, normalizeText, rowsToTsv } from "../public/input-normalizer.js";
 
-function prepare({ contents, inputBasis, doseVolume, maxRows, maxBytes }) {
+async function prepare({ contents, inputBasis, doseVolume, inputFormat, maxRows, maxBytes }) {
   const options = inputBasis === "dose"
     ? { basisRow: { quantity: doseVolume, unit: "mL" } } : {};
+  let matrix;
+  if (inputFormat === "xlsx") {
+    let reader;
+    try {
+      reader = await import("read-excel-file/node");
+    } catch (error) {
+      if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+      return { error: "Formula spreadsheet preparation needs the repository's locked Node dependencies." };
+    }
+    try {
+      matrix = await reader.readSheet(Buffer.from(contents, "base64"), 1, {
+        trim: false, parseNumber: (value) => value,
+      });
+    } catch {
+      return { error: "The first XLSX worksheet could not be read." };
+    }
+  }
   let extraction;
   try {
-    extraction = normalizeText(contents, "pasted text", options);
+    extraction = inputFormat === "xlsx"
+      ? normalizeMatrix(matrix, "XLSX spreadsheet", { ...options, worksheet: 1 })
+      : normalizeText(contents, "pasted text", options);
   } catch (error) {
     const recovered = error.recoveredRows ?? [];
     return {
@@ -35,4 +54,4 @@ function prepare({ contents, inputBasis, doseVolume, maxRows, maxBytes }) {
 }
 
 const input = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(prepare(input)));
+process.stdout.write(JSON.stringify(await prepare(input)));

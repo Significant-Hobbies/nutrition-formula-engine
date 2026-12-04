@@ -4,14 +4,104 @@ import shutil
 import sys
 import tempfile
 import unittest
+from base64 import b64encode
 from decimal import Decimal
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from xml.sax.saxutils import escape
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from mcp import Client, StdioServerParameters
 
 
+def _formula_workbook():
+    workbook = BytesIO()
+    sheet_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    doc_rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package_rels = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+    def row(index, *values):
+        cells = []
+        for column, (kind, value) in zip("ABC", values):
+            contents = f"<is><t>{escape(value)}</t></is>" if kind == "inlineStr" else f"<v>{escape(value)}</v>"
+            cells.append(f'<c r="{column}{index}" t="{kind}">{contents}</c>')
+        return f'<row r="{index}">{"".join(cells)}</row>'
+
+    with ZipFile(workbook, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", (
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            '</Types>'
+        ))
+        archive.writestr("_rels/.rels", (
+            f'<Relationships xmlns="{package_rels}"><Relationship Id="rId1" Type="{doc_rels}/officeDocument"'
+            ' Target="xl/workbook.xml"/></Relationships>'
+        ))
+        archive.writestr("xl/workbook.xml", (
+            f'<workbook xmlns="{sheet_ns}" xmlns:r="{doc_rels}"><sheets>'
+            '<sheet name="Formula" sheetId="1" r:id="rId1"/>'
+            '<sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>'
+        ))
+        archive.writestr("xl/_rels/workbook.xml.rels", (
+            f'<Relationships xmlns="{package_rels}">'
+            f'<Relationship Id="rId1" Type="{doc_rels}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{doc_rels}/worksheet" Target="worksheets/sheet2.xml"/>'
+            '</Relationships>'
+        ))
+        first = (
+            row(2, ("inlineStr", "Ingredient"), ("inlineStr", "Quantity"), ("inlineStr", "Unit"))
+            + row(4, ("inlineStr", "Finished batch"), ("n", "100"), ("inlineStr", "g"))
+            + row(6, ("inlineStr", "Granulated sugar"), ("n", "4.50"), ("inlineStr", "grams"))
+            + row(7, ("inlineStr", "Water"), ("n", "95.50"), ("inlineStr", "g"))
+        )
+        second = row(1, ("inlineStr", "OTHER WORKSHEET MARKER"))
+        for index, rows in enumerate((first, second), start=1):
+            archive.writestr(f"xl/worksheets/sheet{index}.xml", (
+                f'<worksheet xmlns="{sheet_ns}"><sheetData>{rows}</sheetData></worksheet>'
+            ))
+    return workbook.getvalue()
+
+
 class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prepare_xlsx_reads_the_first_worksheet_and_preserves_source_coordinates(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            response = await client.call_tool("formula_prepare_xlsx", {
+                "contents_base64": b64encode(_formula_workbook()).decode("ascii"),
+            })
+            self.assertFalse(response.is_error, response.content)
+            result = response.structured_content
+            self.assertEqual(result["status"], "draft")
+            self.assertEqual(result["method"], "XLSX spreadsheet")
+            self.assertEqual(result["input_basis"], "batch")
+            self.assertEqual(result["draft_tsv"], (
+                "Item\tQuantity\tUnit\nFINISHED BATCH\t100\tg\n"
+                "Granulated sugar\t4.50\tg\nWater\t95.50\tg\n"
+            ))
+            self.assertEqual([row["input_source"]["worksheet"] for row in result["rows"]], [1, 1, 1])
+            self.assertEqual([row["input_source"]["line"] for row in result["rows"]], [4, 6, 7])
+            self.assertEqual(result["rows"][1]["input_source"]["cells"], ["Granulated sugar", "4.50", "grams"])
+            self.assertNotIn("OTHER WORKSHEET MARKER", str(result))
+            reviewed = await client.call_tool("formula_analyze_reviewed_tsv", {"contents": result["draft_tsv"]})
+            self.assertFalse(reviewed.is_error, reviewed.content)
+
+            oversized = BytesIO()
+            with ZipFile(oversized, "w", ZIP_DEFLATED) as archive:
+                archive.writestr("[Content_Types].xml", b"x" * (16 * 1024 * 1024 + 1))
+            for value, message in [
+                ("***", "as base64"),
+                (b64encode(b"not an archive").decode("ascii"), "archive could not be read"),
+                (b64encode(oversized.getvalue()).decode("ascii"), "expands beyond"),
+            ]:
+                invalid = await client.call_tool("formula_prepare_xlsx", {"contents_base64": value})
+                self.assertTrue(invalid.is_error)
+                self.assertIn(message, invalid.content[0].text)
+
     async def test_prepare_text_returns_reviewable_rows_and_correction_evidence(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
@@ -276,7 +366,8 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
                     "formula_search_ingredients", "formula_get_ingredient_reference",
-                    "formula_calculate_food_composition", "formula_prepare_text", "formula_analyze_reviewed_tsv",
+                    "formula_calculate_food_composition", "formula_prepare_text", "formula_prepare_xlsx",
+                    "formula_analyze_reviewed_tsv",
                     "formula_compare_reviewed_tsv",
                     "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
