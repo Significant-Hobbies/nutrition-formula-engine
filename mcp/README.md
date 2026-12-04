@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes thirteen tools backed by the same
+This local stdio server exposes fourteen tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -68,6 +68,11 @@ opens one exact saved report, including its input and report fingerprints,
 engine version, reported values, reviewed decisions, and source links.
 Both tools read the public online workspace. Device-local formulas, editing,
 external provider lookups, and ingredient writes remain in the application.
+
+Use `formula_list_shared_ingredients` to browse the active public ingredient
+library. Results include saved aliases, immutable version identifiers and original
+sources. Use `next_offset` to advance through the shared library. Ingredients
+saved in a single browser are available in that browser's ingredient library.
 
 Use `formula_export_session_audit` to export this Codex connection's activity
 as JSON. The log holds up to 500 recent events in memory for the current
