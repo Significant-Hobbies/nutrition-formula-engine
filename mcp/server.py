@@ -45,6 +45,7 @@ mcp = MCPServer(
         "Use the reviewed TSV tool for the web app's "
         "full composition report and ingredient review. Unknown nutrient values stay unknown. "
         "Export reviewed TSV as a printable draft or the browser's Markdown and JSON reports. "
+        "Browse published case studies with exact source links and original comparisons. "
         "Public workspace reads use the deployed formula catalogue and its recorded report versions. "
         "Export the current local MCP session's tool activity as a privacy-preserving audit log."
     ),
@@ -651,6 +652,65 @@ def formula_calculate_food_composition(
         "ingredient_sources": sources,
         "nutrients": nutrients,
         "warnings": report["warnings"],
+    }
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def formula_browse_case_studies(
+    query: str = "", product: str | None = None, limit: int = 10, offset: int = 0,
+) -> dict[str, object]:
+    """Browse the shipped Case Studies or open one exact published product comparison."""
+    query = query.strip().casefold()
+    exact = product.strip().casefold() if product is not None else None
+    if len(query) > 150 or (exact is not None and not 1 <= len(exact) <= 150):
+        raise ToolError("Use a search term or exact product name of at most 150 characters.")
+    if exact is not None and query:
+        raise ToolError("Choose either a search term or an exact product name.")
+    if not 1 <= limit <= 20 or offset < 0:
+        raise ToolError("Use a limit between 1 and 20 and a non-negative offset.")
+
+    catalogue = Path(__file__).resolve().parents[1] / "public" / "case-studies.json"
+    try:
+        data = json.loads(catalogue.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ToolError("The bundled case-study catalogue could not be loaded.") from error
+
+    rows = []
+    for study in data["cases"]:
+        if exact is not None and study["product"].casefold() != exact:
+            continue
+        if query and not any(query in study[key].casefold() for key in ("product", "source")):
+            continue
+        comparisons = study.get("components")
+        if comparisons is None:
+            comparisons = [{
+                key: study[key]
+                for key in ("component", "declared", "predicted", "difference_percent")
+            }]
+        rows.append({
+            "product": study["product"],
+            "source": study["source"],
+            "source_url": study["source_url"],
+            "comparisons": comparisons,
+            **({"assumption": study["assumption"]} if "assumption" in study else {}),
+        })
+
+    if exact is not None and not rows:
+        raise ToolError("No published case study has that exact product name.")
+
+    return {
+        "schema_version": data["schema_version"],
+        "as_of": data["as_of"],
+        "source_page": "https://formula.significanthobbies.com/case-studies/",
+        "scope_note": (
+            "Only published ingredient and nutrient values supported by the source are compared. "
+            "These checks do not replace laboratory testing or show government approval."
+        ),
+        "overall_summary": data["overall_summary"],
+        "marketed_medicine_summary": data["marketed_medicine_summary"],
+        "total": len(rows),
+        "next_offset": offset + limit if offset + limit < len(rows) else None,
+        "studies": rows[offset:offset + limit],
     }
 
 

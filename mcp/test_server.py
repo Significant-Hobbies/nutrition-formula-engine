@@ -421,6 +421,50 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(denied.is_error)
             self.assertIn("Select water", denied.content[0].text)
 
+    async def test_published_case_studies_over_stdio(self):
+        server_path = Path(__file__).resolve().with_name("server.py")
+        path = server_path.parents[1] / "public" / "case-studies.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        async with Client(StdioServerParameters(command=sys.executable, args=["-B", str(server_path)])) as client:
+            async def call(**arguments):
+                response = await client.call_tool("formula_browse_case_studies", arguments)
+                self.assertFalse(response.is_error, response.content)
+                return response.structured_content
+
+            first = await call(limit=20)
+            last = await call(offset=first["next_offset"], limit=20)
+            self.assertEqual(first["total"], len(data["cases"]))
+            self.assertIsNone(last["next_offset"])
+            self.assertEqual(first["as_of"], data["as_of"])
+            self.assertEqual(first["overall_summary"], data["overall_summary"])
+            self.assertIn("do not replace laboratory", first["scope_note"])
+            cases = first["studies"] + last["studies"]
+            self.assertEqual([row["product"] for row in cases], [row["product"] for row in data["cases"]])
+            for case, published in zip(cases, data["cases"], strict=True):
+                comparisons = published.get("components") or [{
+                    key: published[key]
+                    for key in ("component", "declared", "predicted", "difference_percent")
+                }]
+                self.assertEqual(case["comparisons"], comparisons)
+                self.assertEqual(case["source_url"], published["source_url"])
+                self.assertEqual(case.get("assumption"), published.get("assumption"))
+            self.assertEqual(sum(len(case["comparisons"]) for case in cases),
+                             data["overall_summary"]["comparison_count"])
+
+            source = await call(query=" WHO ", limit=20)
+            self.assertTrue(source["studies"])
+            self.assertTrue(all("who" in row["source"].lower() for row in source["studies"]))
+            detail = await call(product=cases[0]["product"].upper())
+            self.assertEqual(detail["studies"], cases[:1])
+            self.assertEqual((await call(query="__unpublished_fixture__"))["total"], 0)
+
+            for invalid in (
+                {"product": "__unpublished_fixture__"}, {"offset": -1}, {"limit": 21},
+                {"query": "WHO", "product": cases[0]["product"]},
+            ):
+                response = await client.call_tool("formula_browse_case_studies", invalid)
+                self.assertTrue(response.is_error, invalid)
+
     async def test_catalogue_functions_over_stdio(self):
         server_path = Path(__file__).resolve().with_name("server.py")
         with tempfile.TemporaryDirectory() as cwd:
@@ -436,7 +480,7 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
                     "formula_compare_reviewed_tsv",
                     "formula_export_draft_label", "formula_export_sender_checklist",
                     "formula_get_public_workspace", "formula_list_public_workspaces",
-                    "formula_list_shared_ingredients",
+                    "formula_list_shared_ingredients", "formula_browse_case_studies",
                     "formula_export_reviewed_report",
                     "formula_export_session_audit",
                 })
