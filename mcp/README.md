@@ -1,6 +1,6 @@
 # Nutrition Formula Engine MCP
 
-This local stdio server exposes fifteen tools backed by the same
+This local stdio server exposes sixteen tools backed by the same
 reference catalogues and calculation engine as the application. Search
 returns up to eight candidate identities. Reference lookup requires an exact
 material ID and returns the original source, measurement basis, and recorded
@@ -68,6 +68,12 @@ and row-aligned source evidence from the prepared draft as applicable. The repor
 includes label review, readiness, and source notes. When you request an eligible
 assumption estimate, JSON also carries the original calculation. The response links
 to a private temporary file on the machine running the server.
+
+Use `formula_browse_case_studies` to review the same public label comparisons
+shown on the Case Studies page. Browse by product or source, or pass an exact
+published `product` to open one case. Results retain the evidence date,
+declared and calculated values, source links, assumptions, and units. This
+reads the bundled public evidence without requesting an external service.
 
 Use `formula_list_public_workspaces` to browse the public records from
 Recent Formulas. `formula_get_public_workspace` lists recorded versions or
