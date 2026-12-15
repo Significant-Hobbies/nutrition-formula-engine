@@ -736,6 +736,10 @@ def formula_list_shared_ingredients(limit: int = 20, offset: int = 0) -> dict[st
 
 
 async def run_stdio() -> None:
+    if os.environ.get("FORMULA_ENABLE_PUBLIC_WORKSPACE_WRITES") == "1":
+        from public_workspace_writes import register_public_workspace_writes
+
+        register_public_workspace_writes(mcp, os.environ.get("FORMULA_PUBLIC_WORKSPACE_IDS", ""))
     audit = FormulaSessionAudit({tool.name for tool in await mcp.list_tools()})
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
