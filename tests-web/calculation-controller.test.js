@@ -21,7 +21,8 @@ function fixture(fetchImpl, timeoutMs = 10000, persistFailure = false) {
     currentRows: rows, unparsedSourceRows: [], draftRows: rows, currentInputBasis: "dose", confirmedIdentities: new Set(),
     workspace: null, publishedProduct: null, publishedReviewSignature: null, savedLabelReview: null,
     sessionHistory: [], latestResult: null, latestContents: "", latestFileName: "",
-    calculateButton: {}, results: { hidden: true }, formulaReview: { hidden: false }, window: {},
+    calculateButton: {}, results: { hidden: true }, formulaReview: { hidden: false }, URLSearchParams,
+    window: { navigator: { webdriver: false }, location: { search: "" } },
     document: { querySelector: () => ({}) },
     sha256: async () => "hash", durationSince: () => 1, acceptedAliasPayload: () => [], bestEstimateAliases: () => [],
     recordAudit() {}, refreshDatabaseSync: async () => {}, renderDraftRows() {},
@@ -184,4 +185,41 @@ test("shipped controller sends excluded recovery evidence and refuses a service 
   assert.equal(context.latestResult.input_provenance.unparsed_rows[0].text, "Salt 1O g");
   assert.equal(context.sessionHistory.length, 0);
   assert.match(context.reviewMessage, /omitted recovered source evidence/);
+});
+
+for (const [webdriver, search, expected] of [
+  [false, "", 1],
+  [false, "?utm_source=test", 1],
+  [true, "", 0],
+  [false, "?fleet_qa=1", 0],
+  [false, "?fleet_internal=1", 0],
+  [false, "?fleet_qa=0&fleet_qa=1", 0],
+]) {
+  test(`successful formula telemetry webdriver=${webdriver} query=${search}`, async () => {
+    const report = buildInputOnlyResult(normalizeText("1 mL\nSugar 200 mg").rows);
+    delete report.input_only;
+    let requests = 0;
+    const { context, rendered, contents } = fixture(async () => {
+      requests++;
+      return new Response(JSON.stringify(report));
+    });
+    const calls = [];
+    context.window.navigator.webdriver = webdriver;
+    context.window.location.search = search;
+    context.window.appHealth = { track: (...args) => calls.push(args) };
+    assert.equal(await context.analyzeContents(contents, "reviewed.tsv"), true);
+    assert.equal(requests, 1);
+    assert.equal(rendered.length, 1);
+    assert.equal(context.sessionHistory.length, 1);
+    assert.deepEqual(calls, expected ? [["formula_checked"]] : []);
+  });
+}
+
+test("input-only recovery does not count as a formula check", async () => {
+  const { context, contents } = fixture(async () => new Response("error", { status: 503 }));
+  const calls = [];
+  context.window.appHealth = { track: (...args) => calls.push(args) };
+  await context.analyzeContents(contents, "reviewed.tsv");
+  assert.equal(context.latestResult.input_only, true);
+  assert.deepEqual(calls, []);
 });

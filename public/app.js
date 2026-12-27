@@ -1411,7 +1411,11 @@ async function analyzeContents(contents, uploadedName, trigger = "review_confirm
         ? "Saved online · browser copy unavailable" : "Latest result not saved · download JSON";
     }
     if (!request.isCurrent()) return null;
-    try { window.appHealth?.track('formula_checked'); } catch { /* Optional telemetry must not discard a result. */ }
+    try {
+      const query = new URLSearchParams(window.location.search);
+      const marked = ["fleet_qa", "fleet_internal"].some((flag) => query.getAll(flag).includes("1"));
+      if (!window.navigator.webdriver && !marked) window.appHealth?.track("formula_checked");
+    } catch { /* Optional telemetry must not discard a result. */ }
     const resultForHash = { ...data };
     delete resultForHash.markdown;
     const resultHash = await sha256(JSON.stringify(resultForHash)).catch(() => null);
