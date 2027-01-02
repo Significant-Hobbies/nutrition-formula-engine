@@ -26,6 +26,7 @@ from mcp.types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 from label_pdf import LabelPDFError, print_label_pdf
 from public_formulas import get_public_formula, list_public_formulas, list_public_ingredients
 from session_audit import FormulaSessionAudit
+from tool_catalog import present_catalog
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from nutrition_formula.engine import CalculationError, calculate
@@ -359,7 +360,7 @@ def formula_export_draft_label(
     per serving or per 100 g/mL; reference percentages always use the serving.
     Supply optional operator-approved product facts using the label editor's
     field names. Confirmed rows refer to the one-based formula_rows positions
-    returned by formula_analyze_reviewed_tsv, with the exact selected material
+    returned by the analyze option of formula_review, with the exact selected material
     IDs. An assumption estimate requires an eligible recipe and explicit water
     base. HTML is returned inline. PDF uses local Chrome and returns a private
     temporary file link. Formula inputs and exports stay on this machine.
@@ -747,7 +748,7 @@ async def run_stdio() -> None:
         """Export a JSON activity log for the current local MCP session."""
         return audit.export()
 
-    mcp.middleware.append(audit.capture)
+    mcp.middleware.extend([present_catalog, audit.capture])
     await mcp.run_stdio_async()
 
 

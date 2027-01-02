@@ -16,9 +16,9 @@ class SessionAuditTests(unittest.IsolatedAsyncioTestCase):
         transport = StdioServerParameters(command=sys.executable, args=["-B", str(SERVER)])
         async with Client(transport) as client:
             initial = (await client.call_tool(EXPORT, {})).structured_content
-            with_note = await client.call_tool("formula_prepare_text", {
+            with_note = await client.call_tool("formula_prepare", {"text": {
                 "contents": "Sugar 4.5 g\nWater 10 mL\nPRIVATE_FORMULA_NOTE",
-            })
+            }})
             self.assertEqual(with_note.structured_content["status"], "draft")
             correction = await client.call_tool("formula_prepare_text", {
                 "contents": "PRIVATE_SOURCE 2 oz",
