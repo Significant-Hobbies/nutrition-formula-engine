@@ -14,6 +14,7 @@ from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from mcp import Client, StdioServerParameters
+from mcp.shared.exceptions import MCPError
 
 
 def _formula_workbook():
@@ -474,21 +475,28 @@ class IngredientMCPTests(unittest.IsolatedAsyncioTestCase):
             async with Client(transport) as client:
                 tools = (await client.list_tools()).tools
                 self.assertEqual({tool.name for tool in tools}, {
-                    "formula_search_ingredients", "formula_get_ingredient_reference",
-                    "formula_calculate_food_composition", "formula_prepare_text", "formula_prepare_xlsx", "formula_prepare_document",
-                    "formula_analyze_reviewed_tsv",
-                    "formula_compare_reviewed_tsv",
-                    "formula_export_draft_label", "formula_export_sender_checklist",
-                    "formula_get_public_workspace", "formula_list_public_workspaces",
-                    "formula_list_shared_ingredients", "formula_browse_case_studies",
-                    "formula_export_reviewed_report",
-                    "formula_export_session_audit",
+                    "formula_local_ingredients", "formula_prepare", "formula_review",
+                    "formula_export", "formula_public_catalog", "formula_calculate_food_composition",
+                    "formula_browse_case_studies", "formula_export_session_audit",
                 })
+                self.assertEqual(len(tools), 8)
+                grouped = {tool.name: tool for tool in tools}
+                self.assertFalse(grouped["formula_local_ingredients"].annotations.open_world_hint)
+                self.assertTrue(grouped["formula_public_catalog"].annotations.open_world_hint)
+                self.assertFalse(grouped["formula_export"].annotations.read_only_hint)
+                self.assertEqual(set(grouped["formula_prepare"].input_schema["properties"]), {"text", "xlsx", "document"})
+                for invalid in ({}, {"search": {}, "reference": {}}, {"search": []}, {"workspace": {}}):
+                    with self.assertRaisesRegex(MCPError, "exactly one"):
+                        await client.call_tool("formula_local_ingredients", invalid)
 
                 found = await client.call_tool("formula_search_ingredients", {
                     "query": "granulated sugar", "kind": "food", "limit": 1,
                 })
                 self.assertFalse(found.is_error, found.content)
+                named = await client.call_tool("formula_local_ingredients", {
+                    "search": {"query": "granulated sugar", "kind": "food", "limit": 1}
+                })
+                self.assertEqual(named.structured_content, found.structured_content)
                 self.assertTrue(found.structured_content["confirmation_required"])
                 self.assertEqual(found.structured_content["candidates"][0]["material_id"],
                                  "granulated_sugar")
