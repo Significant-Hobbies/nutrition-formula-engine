@@ -1,4 +1,4 @@
-"""Expose single-choice inputs on stdio, ahead of the original operation audit."""
+"""Expose single-choice inputs on stdio, with the original operation audit."""
 
 from dataclasses import replace
 
@@ -50,11 +50,17 @@ def grouped_tools(tools):
     for name, (description, choices) in GROUPS.items():
         properties = {}
         annotations = None
+        output = None
         for key, target in choices.items():
             tool = remaining.pop(target)
             if properties and tool["annotations"] != annotations:
                 raise ValueError("Cannot combine operations with different effects")
             annotations = tool["annotations"]
+            # Titles identify original methods. Their structural result contracts must agree.
+            schema = {k: v for k, v in tool["outputSchema"].items() if k != "title"}
+            if properties and schema != output:
+                raise ValueError("Cannot combine operations with different output schemas")
+            output = schema
             properties[key] = {
                 **_nested(tool["inputSchema"], key),
                 "description": tool["description"],
@@ -66,10 +72,19 @@ def grouped_tools(tools):
                 "type": "object", "properties": properties, "additionalProperties": False,
                 "minProperties": 1, "maxProperties": 1,
             },
-            "outputSchema": {"type": "object", "additionalProperties": True},
+            "outputSchema": output,
             "annotations": annotations,
         })
     return result + list(remaining.values())
+
+
+def resolve_choice(name, args):
+    if isinstance(args, dict) and len(args) == 1:
+        key, value = next(iter(args.items()))
+        target = GROUPS[name][1].get(key)
+        if target and isinstance(value, dict):
+            return target, value
+    return None
 
 
 async def present_catalog(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
@@ -82,10 +97,8 @@ async def present_catalog(ctx: ServerRequestContext, call_next: CallNext) -> Han
     name = params.get("name")
     if not isinstance(name, str) or name not in GROUPS:
         return await call_next(ctx)
-    args = params.get("arguments")
-    if isinstance(args, dict) and len(args) == 1:
-        key, value = next(iter(args.items()))
-        target = GROUPS[name][1].get(key)
-        if target and isinstance(value, dict):
-            return await call_next(replace(ctx, params={**params, "name": target, "arguments": value}))
+    choice = resolve_choice(name, params.get("arguments"))
+    if choice:
+        target, value = choice
+        return await call_next(replace(ctx, params={**params, "name": target, "arguments": value}))
     raise MCPError(code=INVALID_PARAMS, message="Supply exactly one supported option with its arguments.")

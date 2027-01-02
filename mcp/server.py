@@ -748,7 +748,7 @@ async def run_stdio() -> None:
         """Export a JSON activity log for the current local MCP session."""
         return audit.export()
 
-    mcp.middleware.extend([present_catalog, audit.capture])
+    mcp.middleware.extend([audit.capture, present_catalog])
     await mcp.run_stdio_async()
 
 

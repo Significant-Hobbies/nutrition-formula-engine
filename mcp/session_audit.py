@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
+from tool_catalog import GROUPS, resolve_choice
+
 MAX_EVENTS = 500
 
 
@@ -35,7 +37,12 @@ class FormulaSessionAudit:
             return await call_next(ctx)
 
         name = (ctx.params or {}).get("name")
-        if not isinstance(name, str) or name not in self._tool_names:
+        if isinstance(name, str) and name in GROUPS:
+            # Record only a known public group name for malformed options.
+            choice = resolve_choice(name, ctx.params.get("arguments"))
+            if choice:
+                name = choice[0]
+        elif not isinstance(name, str) or name not in self._tool_names:
             return await call_next(ctx)
 
         started = monotonic_ns()

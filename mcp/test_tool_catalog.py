@@ -1,6 +1,7 @@
 import json
 import unittest
 
+from jsonschema import Draft202012Validator
 from mcp.server.context import ServerRequestContext
 
 from server import mcp
@@ -21,12 +22,20 @@ class ToolCatalogTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(tool, raw[name])
                 seen.append(name)
                 continue
+            Draft202012Validator.check_schema(tool["inputSchema"])
+            validator = Draft202012Validator(tool["inputSchema"])
             options = tool["inputSchema"]["properties"]
             self.assertEqual(set(options), set(GROUPS[name][1]))
             for key, schema in options.items():
                 target = GROUPS[name][1][key]
                 seen.append(target)
                 self.assertEqual(tool["annotations"], raw[target]["annotations"])
+                self.assertEqual(tool["outputSchema"], {
+                    k: v for k, v in raw[target]["outputSchema"].items() if k != "title"
+                })
+                # Resolve each definition referenced from a nested option.
+                for definition in schema.get("$defs", {}):
+                    list(validator.evolve(schema={"$ref": f"#/properties/{key}/$defs/{definition}"}).iter_errors({}))
                 restored = json.loads(json.dumps(schema).replace(f"#/properties/{key}/", "#/"))
                 self.assertEqual(restored.pop("description"), raw[target]["description"])
                 self.assertEqual(restored, raw[target]["inputSchema"])
